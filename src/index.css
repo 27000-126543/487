@@ -1,0 +1,238 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700;900&family=Noto+Sans+SC:wght@300;400;500;700&family=Noto+Serif+SC:wght@600;700;900&display=swap');
+
+:root {
+  font-family: 'Noto Sans SC', 'Inter', sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: linear-gradient(180deg, #0A0E1A 0%, #111827 50%, #1A2744 100%);
+  color: #E5E7EB;
+  overflow-x: hidden;
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-image: 
+    radial-gradient(circle at 20% 80%, rgba(232, 68, 28, 0.08) 0%, transparent 50%),
+    radial-gradient(circle at 80% 20%, rgba(212, 160, 23, 0.06) 0%, transparent 50%),
+    radial-gradient(circle at 50% 50%, rgba(79, 195, 247, 0.04) 0%, transparent 60%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #1A2744;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #8B1A1A, #D4A017);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #E8441C, #F0C040);
+}
+
+@layer components {
+  .magic-card {
+    @apply relative bg-abyss-800/80 backdrop-blur-sm rounded-xl border border-flame-500/20 shadow-card;
+  }
+
+  .magic-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(212, 160, 23, 0.5), transparent);
+    border-radius: 16px 16px 0 0;
+  }
+
+  .magic-btn {
+    @apply relative inline-flex items-center justify-center px-5 py-2.5 rounded-lg font-medium transition-all duration-300 overflow-hidden;
+  }
+
+  .magic-btn-primary {
+    @apply magic-btn text-white;
+    background: linear-gradient(135deg, #8B1A1A 0%, #E8441C 100%);
+    box-shadow: 0 0 15px rgba(232, 68, 28, 0.4), inset 0 1px 0 rgba(255,255,255,0.15);
+  }
+
+  .magic-btn-primary:hover {
+    background: linear-gradient(135deg, #C92A0F 0%, #FF7A45 100%);
+    box-shadow: 0 0 25px rgba(232, 68, 28, 0.6), inset 0 1px 0 rgba(255,255,255,0.2);
+    transform: translateY(-1px);
+  }
+
+  .magic-btn-gold {
+    @apply magic-btn text-abyss-900;
+    background: linear-gradient(135deg, #B8860B 0%, #F0C040 100%);
+    box-shadow: 0 0 15px rgba(212, 160, 23, 0.5), inset 0 1px 0 rgba(255,255,255,0.2);
+  }
+
+  .magic-btn-gold:hover {
+    background: linear-gradient(135deg, #D4A017 0%, #FFD700 100%);
+    box-shadow: 0 0 25px rgba(212, 160, 23, 0.7), inset 0 1px 0 rgba(255,255,255,0.3);
+    transform: translateY(-1px);
+  }
+
+  .magic-btn-frost {
+    @apply magic-btn text-white;
+    background: linear-gradient(135deg, #1A2744 0%, #29B6F6 100%);
+    box-shadow: 0 0 15px rgba(79, 195, 247, 0.4), inset 0 1px 0 rgba(255,255,255,0.15);
+  }
+
+  .magic-btn-frost:hover {
+    background: linear-gradient(135deg, #243254 0%, #4FC3F7 100%);
+    box-shadow: 0 0 25px rgba(79, 195, 247, 0.6), inset 0 1px 0 rgba(255,255,255,0.2);
+    transform: translateY(-1px);
+  }
+
+  .magic-btn-ghost {
+    @apply magic-btn text-gray-300 border border-gray-600/50 bg-abyss-700/40;
+  }
+
+  .magic-btn-ghost:hover {
+    @apply border-ember-400/50 text-ember-300;
+    background: rgba(212, 160, 23, 0.1);
+  }
+
+  .magic-title {
+    @apply font-display font-bold tracking-wide;
+    background: linear-gradient(135deg, #F0C040 0%, #FF7A45 50%, #E8441C 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  .flame-border {
+    position: relative;
+  }
+
+  .flame-border::after {
+    content: '';
+    position: absolute;
+    inset: -2px;
+    border-radius: inherit;
+    padding: 2px;
+    background: linear-gradient(135deg, #E8441C, #D4A017, #8B1A1A);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  .progress-bar {
+    @apply relative w-full h-2.5 bg-abyss-700 rounded-full overflow-hidden;
+  }
+
+  .progress-fill {
+    @apply h-full rounded-full transition-all duration-500 ease-out;
+  }
+
+  .progress-flame {
+    background: linear-gradient(90deg, #8B1A1A, #E8441C, #FFB07C);
+    box-shadow: 0 0 10px rgba(232, 68, 28, 0.5);
+  }
+
+  .progress-gold {
+    background: linear-gradient(90deg, #8B6508, #D4A017, #F0C040);
+    box-shadow: 0 0 10px rgba(212, 160, 23, 0.5);
+  }
+
+  .progress-frost {
+    background: linear-gradient(90deg, #1A2744, #29B6F6, #81D4FA);
+    box-shadow: 0 0 10px rgba(79, 195, 247, 0.5);
+  }
+
+  .nav-link {
+    @apply relative flex items-center gap-2 px-4 py-2.5 rounded-lg text-gray-400 transition-all duration-300;
+  }
+
+  .nav-link:hover {
+    @apply text-ember-300 bg-abyss-700/60;
+  }
+
+  .nav-link.active {
+    @apply text-white bg-flame-gradient;
+    box-shadow: 0 0 15px rgba(232, 68, 28, 0.3);
+  }
+
+  .tag {
+    @apply inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium;
+  }
+
+  .tag-common {
+    @apply bg-gray-600/40 text-gray-300 border border-gray-500/30;
+  }
+
+  .tag-rare {
+    @apply bg-frost-500/20 text-frost-300 border border-frost-400/30;
+  }
+
+  .tag-epic {
+    @apply bg-arcane-500/20 text-arcane-300 border border-arcane-400/30;
+  }
+
+  .tag-legendary {
+    @apply bg-ember-400/20 text-ember-300 border border-ember-400/50 animate-glow-gold;
+  }
+
+  .level-bar {
+    @apply inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-bold;
+    background: linear-gradient(90deg, #8B1A1A 0%, #D4A017 100%);
+    color: #FFF5E6;
+  }
+}
+
+.ember-glow-text {
+  text-shadow: 0 0 10px rgba(212, 160, 23, 0.6), 0 0 20px rgba(212, 160, 23, 0.3);
+}
+
+.flame-glow-text {
+  text-shadow: 0 0 10px rgba(232, 68, 28, 0.6), 0 0 20px rgba(232, 68, 28, 0.3);
+}
+
+.urgent-pulse {
+  animation: urgentPulse 1s ease-in-out infinite;
+}
+
+@keyframes urgentPulse {
+  0%, 100% { 
+    box-shadow: 0 0 0 0 rgba(232, 68, 28, 0.7);
+  }
+  50% { 
+    box-shadow: 0 0 0 12px rgba(232, 68, 28, 0);
+  }
+}
