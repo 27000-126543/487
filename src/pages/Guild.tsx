@@ -18,14 +18,17 @@ import {
   Clock,
   ArrowUpRight,
   ArrowDownToLine,
+  Eye,
+  AlertTriangle,
+  ChevronDown,
 } from 'lucide-react';
 import { useGameStore } from '../store/gameStore';
 import MagicCard from '../components/common/MagicCard';
 import ProgressBar from '../components/common/ProgressBar';
 import MemberCard from '../components/common/MemberCard';
 import EquipmentCard from '../components/common/EquipmentCard';
-import { formatNumber, getRoleLabel } from '../utils/calculator';
-import type { GuildApplicationType } from '../types';
+import { formatNumber, getRoleLabel, formatTime } from '../utils/calculator';
+import type { GuildApplicationType, GuildRole, Equipment, GuildApplication } from '../types';
 import { cn } from '../lib/utils';
 
 export default function Guild() {
@@ -33,174 +36,256 @@ export default function Guild() {
     guild,
     fireStation,
     contributeGuild,
-    createGuildApplication,
+    createGuildBorrowApplication,
+    createGuildDepositApplication,
+    createGuildUpgradeApplication,
     approveGuildApplication,
     rejectGuildApplication,
+    currentGuildRole,
+    setCurrentGuildRole,
   } = useGameStore();
+
   const [activeTab, setActiveTab] = useState<'overview' | 'vault' | 'members' | 'upgrade' | 'approvals'>('overview');
   const [contribType, setContribType] = useState<'coins' | 'materials'>('coins');
   const [contribAmount, setContribAmount] = useState('');
-  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
-  const currentRole = 'leader'; // 模拟当前用户为会长
+  const [showBorrowModal, setShowBorrowModal] = useState(false);
+  const [showDepositModal, setShowDepositModal] = useState(false);
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [selectedVaultEquip, setSelectedVaultEquip] = useState<Equipment | null>(null);
+  const [borrowPurpose, setBorrowPurpose] = useState('');
+  const [borrowReturnHours, setBorrowReturnHours] = useState(24);
+  const [selectedDepositIds, setSelectedDepositIds] = useState<string[]>([]);
+  const [toastMsg, setToastMsg] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+  const [showRoleDropdown, setShowRoleDropdown] = useState(false);
+
+  const roleOptions: { k: GuildRole; label: string; icon: string }[] = [
+    { k: 'leader', label: '会长', icon: '👑' },
+    { k: 'vice_leader', label: '副会长', icon: '🛡️' },
+    { k: 'logistics', label: '后勤官', icon: '📦' },
+    { k: 'member', label: '普通成员', icon: '🔥' },
+  ];
+
+  const showToast = (type: 'success' | 'error', msg: string) => {
+    setToastMsg({ type, msg });
+    setTimeout(() => setToastMsg(null), 2500);
+  };
 
   const coinPct = (guild.upgradeProgress.coins / guild.upgradeProgress.target.coins) * 100;
   const matPct = (guild.upgradeProgress.materials / guild.upgradeProgress.target.materials) * 100;
+  const canUpgrade = guild.upgradeProgress.coins >= guild.upgradeProgress.target.coins &&
+    guild.upgradeProgress.materials >= guild.upgradeProgress.target.materials;
+
+  const canReview = (requiresRole: GuildRole): boolean => {
+    if (currentGuildRole === 'leader') return true;
+    if (currentGuildRole === 'vice_leader') return requiresRole === 'vice_leader' || requiresRole === 'logistics';
+    if (currentGuildRole === 'logistics') return requiresRole === 'logistics';
+    return false;
+  };
 
   const visibleApprovals = useMemo(() => {
     return guild.guildApplications.filter((a) => {
       if (a.status !== 'pending') return false;
-      if (currentRole === 'leader') return true;
-      if (currentRole === 'vice_leader') return a.requiresRole === 'vice_leader' || a.requiresRole === 'logistics';
-      if (currentRole === 'logistics') return a.requiresRole === 'logistics';
-      return false;
+      return canReview(a.requiresRole);
     });
-  }, [guild.guildApplications, currentRole]);
+  }, [guild.guildApplications, currentGuildRole]);
 
   const historyApprovals = useMemo(
-    () => guild.guildApplications.filter((a) => a.status !== 'pending').slice(0, 10),
+    () => guild.guildApplications.filter((a) => a.status !== 'pending').slice(0, 15),
     [guild.guildApplications]
   );
 
+  const pendingCount = visibleApprovals.length;
+
   const handleContribute = () => {
-    const amt = parseInt(contribAmount);
+    const amt = parseInt(contribAmount, 10);
     if (!amt || amt <= 0) return;
     contributeGuild(contribType, amt);
     setContribAmount('');
+    showToast('success', `已贡献 ${amt.toLocaleString()} ${contribType === 'coins' ? '金币' : '材料'}`);
   };
 
-  const handleCreateBorrow = (equipmentId: string, equipmentName: string) => {
-    createGuildApplication({
-      type: 'guild_borrow',
-      equipmentId,
-      equipmentName,
-      requiresRole: 'logistics',
+  const handleSubmitBorrow = () => {
+    if (!selectedVaultEquip || !borrowPurpose.trim()) {
+      showToast('error', '请选择装备并填写用途');
+      return;
+    }
+    const result = createGuildBorrowApplication({
+      equipmentId: selectedVaultEquip.id,
+      equipmentName: selectedVaultEquip.name,
+      purpose: borrowPurpose.trim(),
+      expectedReturnHours: borrowReturnHours,
     });
+    if (result.ok) {
+      showToast('success', '借出申请已提交，等待后勤官审批');
+      setShowBorrowModal(false);
+      setSelectedVaultEquip(null);
+      setBorrowPurpose('');
+      setBorrowReturnHours(24);
+    } else {
+      showToast('error', result.error || '提交失败');
+    }
   };
 
-  const handleCreateDeposit = (equipmentId: string, equipmentName: string) => {
-    createGuildApplication({
-      type: 'guild_deposit',
-      equipmentId,
-      equipmentName,
-      requiresRole: 'vice_leader',
-    });
+  const handleToggleDeposit = (id: string) => {
+    setSelectedDepositIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
   };
 
-  const handleCreateUpgrade = () => {
-    createGuildApplication({
-      type: 'guild_upgrade',
-      targetLevel: guild.jointCenterLevel + 1,
-      requiresRole: 'leader',
+  const handleSubmitDeposit = () => {
+    if (selectedDepositIds.length === 0) {
+      showToast('error', '请至少选择一件装备');
+      return;
+    }
+    const equips = fireStation.equipment.filter((e) => !e.isEquipped && selectedDepositIds.includes(e.id));
+    const result = createGuildDepositApplication({
+      equipmentIds: equips.map((e) => e.id),
+      equipmentNames: equips.map((e) => e.name),
     });
-    setShowUpgradeModal(false);
+    if (result.ok) {
+      showToast('success', `已提交 ${equips.length} 件装备的存入申请`);
+      setShowDepositModal(false);
+      setSelectedDepositIds([]);
+    } else {
+      showToast('error', result.error || '提交失败');
+    }
+  };
+
+  const handleSubmitUpgrade = () => {
+    const result = createGuildUpgradeApplication();
+    if (result.ok) {
+      showToast('success', '升级申请已提交，等待会长审批');
+      setShowUpgradeModal(false);
+    } else {
+      showToast('error', result.error || '提交失败');
+    }
+  };
+
+  const handleApprove = (app: GuildApplication) => {
+    const result = approveGuildApplication(app.id);
+    if (result.ok) {
+      showToast('success', `已批准：${app.type === 'guild_borrow' ? '装备借出' : app.type === 'guild_deposit' ? '装备存入' : '联合中心升级'}`);
+    } else {
+      showToast('error', result.error || '批准失败');
+    }
+  };
+
+  const handleReject = (appId: string) => {
+    rejectGuildApplication(appId);
+    showToast('success', '已拒绝申请');
   };
 
   const getTypeIcon = (type: GuildApplicationType) => {
     if (type === 'guild_borrow') return <ArrowDownToLine className="w-3.5 h-3.5" />;
     if (type === 'guild_deposit') return <ArrowUpRight className="w-3.5 h-3.5" />;
-    return <Building2 className="w-3.5 h-3.5" />;
+    return <TrendingUp className="w-3.5 h-3.5" />;
+  };
+  const getTypeLabel = (type: GuildApplicationType) =>
+    type === 'guild_borrow' ? '装备借出' : type === 'guild_deposit' ? '装备存入' : '中心升级';
+  const getTypeTagClass = (type: GuildApplicationType) =>
+    type === 'guild_borrow'
+      ? 'bg-frost-500/20 text-frost-300 border-frost-400/40'
+      : type === 'guild_deposit'
+      ? 'bg-ember-500/20 text-ember-300 border-ember-400/40'
+      : 'bg-flame-500/20 text-flame-300 border-flame-400/40';
+
+  const getStatusBadge = (status: GuildApplication['status']) => {
+    if (status === 'pending')
+      return <span className="px-2 py-0.5 text-[10px] rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/30">待审批</span>;
+    if (status === 'approved')
+      return <span className="px-2 py-0.5 text-[10px] rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">已批准</span>;
+    return <span className="px-2 py-0.5 text-[10px] rounded-full bg-rose-500/15 text-rose-300 border border-rose-400/30">已拒绝</span>;
   };
 
-  const getTypeLabel = (type: GuildApplicationType) => {
-    if (type === 'guild_borrow') return '装备借出';
-    if (type === 'guild_deposit') return '装备存入';
-    return '中心升级';
-  };
+  const getRoleBadgeClass = (role: GuildRole) =>
+    role === 'leader'
+      ? 'bg-flame-500/20 text-flame-200 border-flame-400/40'
+      : role === 'vice_leader'
+      ? 'bg-ember-500/20 text-ember-200 border-ember-400/40'
+      : role === 'logistics'
+      ? 'bg-frost-500/20 text-frost-200 border-frost-400/40'
+      : 'bg-gray-500/20 text-gray-300 border-gray-400/40';
 
-  const getTypeTagClass = (type: GuildApplicationType) => {
-    if (type === 'guild_borrow') return 'tag-frost';
-    if (type === 'guild_deposit') return 'tag-epic';
-    return 'tag-legendary';
-  };
+  const currentRoleInfo = roleOptions.find((r) => r.k === currentGuildRole)!;
+  const canSubmitApplication = currentGuildRole !== 'leader' || true;
+  const showApproveButtons = currentGuildRole !== 'member';
 
-  const getRoleLabelForApproval = (role: string) => {
-    if (role === 'leader') return '会长';
-    if (role === 'vice_leader') return '副会长';
-    return '后勤官';
-  };
+  const unequippedStationItems = fireStation.equipment.filter((e) => !e.isEquipped);
+
+  const tabList = [
+    { k: 'overview' as const, label: '总览', icon: <Building2 className="w-4 h-4" /> },
+    { k: 'upgrade' as const, label: '升级中心', icon: <TrendingUp className="w-4 h-4" /> },
+    { k: 'vault' as const, label: '装备库', icon: <Package className="w-4 h-4" /> },
+    { k: 'members' as const, label: '成员', icon: <Users className="w-4 h-4" /> },
+    { k: 'approvals' as const, label: `审批中心${pendingCount > 0 ? ` ${pendingCount}` : ''}`, icon: <ShieldCheck className="w-4 h-4" />, badge: pendingCount },
+  ];
 
   return (
-    <div className="space-y-5">
-      <div className="relative overflow-hidden rounded-2xl border-2 border-transparent"
-        style={{
-          background: 'linear-gradient(135deg, rgba(139,26,26,0.4), rgba(212,160,23,0.25), rgba(139,26,26,0.35))',
-          boxShadow: '0 0 40px rgba(212,160,23,0.15)',
-        }}
-      >
-        <div className="absolute inset-0 overflow-hidden">
-          <div className="absolute top-0 right-0 w-96 h-96 bg-gradient-to-br from-ember-400/20 to-transparent rounded-full blur-3xl" />
-          <div className="absolute bottom-0 left-0 w-80 h-80 bg-gradient-to-tr from-flame-500/15 to-transparent rounded-full blur-3xl" />
-        </div>
-        <div className="relative p-6 md:p-8">
-          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
-            <div className="flex items-start gap-4">
-              <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-flame-500 via-ember-400 to-flame-600 flex items-center justify-center text-4xl shadow-gold animate-float border-4 border-ember-300/40">
-                🔥
-              </div>
-              <div>
-                <div className="flex items-center gap-3 flex-wrap">
-                  <h2 className="text-3xl font-display font-black magic-title">{guild.name}</h2>
-                  <span className="level-bar !text-sm !px-3 !py-1">
-                    <Crown className="w-3 h-3" /> Lv.{guild.level}
-                  </span>
-                </div>
-                <p className="text-sm text-gray-300 mt-2 max-w-xl">{guild.description}</p>
-                <div className="flex flex-wrap items-center gap-3 mt-3 text-xs">
-                  <div className="flex items-center gap-1.5 text-frost-300">
-                    <Users className="w-3.5 h-3.5" /> {guild.members.length} 名成员
-                  </div>
-                  <div className="text-gray-500">·</div>
-                  <div className="flex items-center gap-1.5 text-ember-300">
-                    <Shield className="w-3.5 h-3.5" /> 联合中心 Lv.{guild.jointCenterLevel}
-                  </div>
-                  <div className="text-gray-500">·</div>
-                  <div className="flex items-center gap-1.5 text-flame-300">
-                    <Package className="w-3.5 h-3.5" /> 装备库 Lv.{guild.equipmentVaultLevel}
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="p-3 rounded-xl bg-abyss-900/50 backdrop-blur border border-flame-400/30">
-                <div className="text-xs text-gray-400 flex items-center gap-1">
-                  <Zap className="w-3 h-3" /> 速度加成
-                </div>
-                <div className="text-2xl font-black text-flame-300 flame-glow-text mt-1">+{guild.buffs.speedBonus}%</div>
-              </div>
-              <div className="p-3 rounded-xl bg-abyss-900/50 backdrop-blur border border-frost-400/30">
-                <div className="text-xs text-gray-400 flex items-center gap-1">
-                  <TrendingUp className="w-3 h-3" /> 效果加成
-                </div>
-                <div className="text-2xl font-black text-frost-300 ember-glow-text mt-1">+{guild.buffs.effectBonus}%</div>
-              </div>
-            </div>
+    <div className="p-4 md:p-6 lg:p-8 max-w-7xl mx-auto space-y-5">
+      {toastMsg && (
+        <div className={cn(
+          'fixed top-4 right-4 z-50 px-5 py-3 rounded-xl shadow-2xl border backdrop-blur-xl animate-bounce-in',
+          toastMsg.type === 'success'
+            ? 'bg-emerald-900/70 border-emerald-500/40 text-emerald-100'
+            : 'bg-rose-900/70 border-rose-500/40 text-rose-100'
+        )}>
+          <div className="flex items-center gap-2 text-sm font-medium">
+            {toastMsg.type === 'success' ? <Check className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
+            {toastMsg.msg}
           </div>
+        </div>
+      )}
+
+      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-bold font-display text-white tracking-wide">{guild.name}</h1>
+          <p className="text-sm text-gray-400 mt-1">{guild.description}</p>
+        </div>
+        <div className="relative">
+          <button
+            onClick={() => setShowRoleDropdown((v) => !v)}
+            className="magic-btn-secondary flex items-center gap-2 px-4 py-2 text-sm"
+          >
+            <span className="text-lg">{currentRoleInfo.icon}</span>
+            <span className="font-medium">当前身份：{currentRoleInfo.label}</span>
+            <ChevronDown className="w-4 h-4 text-gray-400" />
+          </button>
+          {showRoleDropdown && (
+            <div className="absolute right-0 top-full mt-2 w-48 rounded-xl border border-gray-700/60 bg-abyss-800/95 backdrop-blur-xl shadow-2xl overflow-hidden z-40">
+              {roleOptions.map((r) => (
+                <button
+                  key={r.k}
+                  onClick={() => { setCurrentGuildRole(r.k); setShowRoleDropdown(false); }}
+                  className={cn(
+                    'w-full flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-abyss-600/60 transition',
+                    currentGuildRole === r.k ? 'bg-ember-500/15 text-ember-200' : 'text-gray-300'
+                  )}
+                >
+                  <span className="text-lg">{r.icon}</span>
+                  <span>{r.label}</span>
+                  {currentGuildRole === r.k && <Check className="w-3.5 h-3.5 ml-auto text-ember-400" />}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
-      <div className="flex gap-1.5 p-1.5 rounded-xl bg-abyss-800/60 border border-gray-700/40 flex-wrap">
-        {[
-          { k: 'overview', l: '总览', i: Building2 },
-          { k: 'upgrade', l: '升级中心', i: Wrench },
-          { k: 'vault', l: '装备库', i: Package },
-          { k: 'members', l: '成员', i: Users },
-          { k: 'approvals', l: '审批中心', i: ShieldCheck, badge: visibleApprovals.length },
-        ].map((t) => (
+      <div className="flex flex-wrap gap-2">
+        {tabList.map((t) => (
           <button
             key={t.k}
-            onClick={() => setActiveTab(t.k as typeof activeTab)}
+            onClick={() => setActiveTab(t.k)}
             className={cn(
-              'flex-1 min-w-[100px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-sm transition-all relative',
-              activeTab === t.k
-                ? 'bg-flame-gradient text-white shadow-flame font-bold'
-                : 'text-gray-400 hover:text-white hover:bg-abyss-700/50'
+              'magic-tab flex items-center gap-2 px-4 py-2 text-sm',
+              activeTab === t.k && 'magic-tab-active'
             )}
           >
-            <t.i className="w-4 h-4" />
-            {t.l}
+            {t.icon}
+            <span>{t.label}</span>
             {t.badge && t.badge > 0 && (
-              <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-flame-500 text-white text-[10px] flex items-center justify-center font-bold animate-pulse">
+              <span className="ml-1 px-1.5 py-0.5 text-[10px] rounded-full bg-flame-500/30 text-flame-200 font-bold">
                 {t.badge}
               </span>
             )}
@@ -208,508 +293,430 @@ export default function Guild() {
         ))}
       </div>
 
+      {/* 总览 */}
       {activeTab === 'overview' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="lg:col-span-2 space-y-4">
-            <MagicCard title="公会建设进度" subtitle="升级联合中心获得全体加成" icon={<Building2 className="w-5 h-5" />}>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-4 rounded-xl bg-gradient-to-br from-ember-500/10 to-transparent border border-ember-400/30">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-ember-500 to-flame-400 flex items-center justify-center text-white">
-                        <Building2 className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="font-bold text-white">联合消防中心</div>
-                        <div className="text-xs text-gray-400">当前 Lv.{guild.jointCenterLevel}</div>
-                      </div>
-                    </div>
-                    <span className="text-2xl">🏛️</span>
-                  </div>
-                  <div className="space-y-2">
-                    <ProgressBar
-                      value={guild.upgradeProgress.coins}
-                      max={guild.upgradeProgress.target.coins}
-                      variant="gold"
-                      label={`金币 ${formatNumber(guild.upgradeProgress.coins)} / ${formatNumber(guild.upgradeProgress.target.coins)}`}
-                      showLabel
-                    />
-                    <ProgressBar
-                      value={guild.upgradeProgress.materials}
-                      max={guild.upgradeProgress.target.materials}
-                      variant="frost"
-                      label={`材料 ${formatNumber(guild.upgradeProgress.materials)} / ${formatNumber(guild.upgradeProgress.target.materials)}`}
-                      showLabel
-                    />
-                  </div>
-                  <div className="mt-3 p-2.5 rounded-lg bg-abyss-900/50 border border-gray-700/50">
-                    <div className="text-xs text-gray-400">升级至 Lv.{guild.jointCenterLevel + 1} 奖励:</div>
-                    <div className="flex items-center gap-3 mt-1 text-xs text-ember-300">
-                      <span>⏱️ 速度 +5%</span>
-                      <span>🎯 效果 +5%</span>
-                      <span>📦 装备位 +20</span>
-                    </div>
-                  </div>
-                </div>
+          <MagicCard className="lg:col-span-2">
+            <div className="flex items-center gap-2 mb-3">
+              <TrendingUp className="w-5 h-5 text-ember-400" />
+              <h3 className="text-lg font-bold text-white">公会建设进度</h3>
+            </div>
+            <p className="text-xs text-gray-400 mb-4">升级联合中心获得全体加成</p>
 
-                <div className="p-4 rounded-xl bg-gradient-to-br from-frost-500/10 to-transparent border border-frost-400/30">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-frost-500 to-frost-300 flex items-center justify-center text-white">
-                        <Package className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="font-bold text-white">共享装备库</div>
-                        <div className="text-xs text-gray-400">当前 Lv.{guild.equipmentVaultLevel}</div>
-                      </div>
-                    </div>
-                    <span className="text-2xl">🎒</span>
-                  </div>
-                  <div className="space-y-2">
-                    <ProgressBar
-                      value={Math.min(100, coinPct * 0.8)}
-                      max={100}
-                      variant="frost"
-                      label={`容量 ${guild.vaultEquipment.length} / ${20 + guild.equipmentVaultLevel * 10}`}
-                      showLabel
-                    />
-                    <ProgressBar
-                      value={Math.min(100, matPct * 0.8)}
-                      max={100}
-                      variant="flame"
-                      label="使用率"
-                      showLabel
-                    />
-                  </div>
-                  <div className="mt-3 p-2.5 rounded-lg bg-abyss-900/50 border border-gray-700/50">
-                    <div className="text-xs text-gray-400">升级至 Lv.{guild.equipmentVaultLevel + 1} 奖励:</div>
-                    <div className="flex items-center gap-3 mt-1 text-xs text-frost-300">
-                      <span>📦 容量 +10</span>
-                      <span>⚔️ 借出上限 +2</span>
-                    </div>
-                  </div>
+            <div className="space-y-4">
+              <div>
+                <div className="flex justify-between text-sm mb-1.5">
+                  <span className="text-gray-300">联合消防中心 Lv.{guild.jointCenterLevel}</span>
+                  <span className="text-flame-300 font-mono">{formatNumber(guild.upgradeProgress.coins)} / {formatNumber(guild.upgradeProgress.target.coins)} 💰</span>
                 </div>
+                <ProgressBar value={coinPct} variant="flame" />
               </div>
-
-              <div className="mt-5 p-4 rounded-xl bg-abyss-700/40 border border-gray-700/50">
-                <div className="text-sm text-gray-400 mb-3 flex items-center gap-2">
-                  <Flame className="w-4 h-4 text-flame-400" />
-                  贡献资源 (你拥有: 💰 {formatNumber(fireStation.coins)} · ⚒️ {formatNumber(fireStation.materials)})
+              <div>
+                <div className="flex justify-between text-sm mb-1.5">
+                  <span className="text-gray-300">装备库 Lv.{guild.equipmentVaultLevel}</span>
+                  <span className="text-frost-300 font-mono">{formatNumber(guild.upgradeProgress.materials)} / {formatNumber(guild.upgradeProgress.target.materials)} 💎</span>
                 </div>
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <div className="flex gap-1 p-1 rounded-lg bg-abyss-800/60">
-                    <button
-                      onClick={() => setContribType('coins')}
-                      className={cn(
-                        'flex items-center gap-1 px-3 py-1.5 rounded-md text-xs transition',
-                        contribType === 'coins'
-                          ? 'bg-ember-500/30 text-ember-300 border border-ember-400/40'
-                          : 'text-gray-400 hover:text-white'
-                      )}
-                    >
-                      <Coins className="w-3 h-3" /> 金币
-                    </button>
-                    <button
-                      onClick={() => setContribType('materials')}
-                      className={cn(
-                        'flex items-center gap-1 px-3 py-1.5 rounded-md text-xs transition',
-                        contribType === 'materials'
-                          ? 'bg-frost-500/30 text-frost-300 border border-frost-400/40'
-                          : 'text-gray-400 hover:text-white'
-                      )}
-                    >
-                      <Gem className="w-3 h-3" /> 材料
-                    </button>
-                  </div>
-                  <input
-                    type="number"
-                    value={contribAmount}
-                    onChange={(e) => setContribAmount(e.target.value)}
-                    placeholder="输入贡献数量..."
-                    className="flex-1 px-4 py-2 rounded-lg bg-abyss-800/60 border border-gray-700/50 text-sm text-white placeholder:text-gray-500 focus:outline-none focus:border-ember-400/40 transition"
-                  />
-                  <div className="flex gap-2">
-                    {[100, 1000, 10000].map((n) => (
-                      <button
-                        key={n}
-                        onClick={() => setContribAmount(n.toString())}
-                        className="px-3 py-2 rounded-lg bg-abyss-800/60 border border-gray-700/50 text-xs text-gray-400 hover:text-white hover:border-ember-400/30 transition"
-                      >
-                        {n >= 1000 ? n / 1000 + 'K' : n}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    onClick={handleContribute}
-                    disabled={!contribAmount || parseInt(contribAmount) <= 0}
-                    className="magic-btn-gold text-sm py-2 px-4"
-                  >
-                    <Plus className="w-4 h-4" /> 贡献
-                  </button>
-                </div>
-              </div>
-            </MagicCard>
-
-            <MagicCard
-              title="装备共享库"
-              subtitle={`${guild.vaultEquipment.length} 件装备供全员调配`}
-              icon={<Package className="w-5 h-5" />}
-              headerRight={
-                <span className="text-xs text-frost-300">后勤官审批借出</span>
-              }
-            >
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                {guild.vaultEquipment.map((e) => (
-                  <EquipmentCard
-                    key={e.id}
-                    item={{ ...e, price: 0 }}
-                    showAction
-                    actionLabel="申请借出"
-                    actionVariant="frost"
-                    onAction={() => handleCreateBorrow(e.id, e.name)}
-                    compact
-                  />
-                ))}
-              </div>
-            </MagicCard>
-          </div>
-
-          <div className="space-y-4">
-            <MagicCard
-              title="贡献排行榜"
-              subtitle="本周公会贡献 TOP 6"
-              icon={<TrendingUp className="w-5 h-5" />}
-            >
-              <div className="space-y-2">
-                {[...guild.members]
-                  .sort((a, b) => (b.coinContribution + b.materialContribution * 10) - (a.coinContribution + a.materialContribution * 10))
-                  .slice(0, 6)
-                  .map((m, i) => {
-                    const total = m.coinContribution + m.materialContribution * 10;
-                    const role = getRoleLabel(m.role);
-                    return (
-                      <div
-                        key={m.id}
-                        className={cn(
-                          'flex items-center gap-3 p-2.5 rounded-xl transition',
-                          i === 0 ? 'bg-gradient-to-r from-ember-500/20 to-transparent border border-ember-400/40' :
-                          i === 1 ? 'bg-gradient-to-r from-gray-400/15 to-transparent border border-gray-500/30' :
-                          i === 2 ? 'bg-gradient-to-r from-amber-700/15 to-transparent border border-amber-600/30' :
-                          'bg-abyss-700/40 border border-gray-700/40 hover:border-ember-400/20'
-                        )}
-                      >
-                        <div className={cn(
-                          'w-8 h-8 rounded-full flex items-center justify-center text-sm font-black flex-shrink-0',
-                          i === 0 ? 'bg-gradient-to-br from-ember-400 to-flame-500 text-white shadow-gold' :
-                          i === 1 ? 'bg-gradient-to-br from-gray-300 to-gray-500 text-abyss-900' :
-                          i === 2 ? 'bg-gradient-to-br from-amber-600 to-amber-800 text-white' :
-                          'bg-abyss-600 text-gray-400'
-                        )}>
-                          {i < 3 ? ['🥇', '🥈', '🥉'][i] : i + 1}
-                        </div>
-                        <div className="text-xl flex-shrink-0">{m.avatar}</div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-sm font-bold text-white truncate">{m.name}</span>
-                          </div>
-                          <span className={cn('tag text-[9px]', role.className)}>{role.label}</span>
-                        </div>
-                        <div className="text-right flex-shrink-0">
-                          <div className="text-xs font-mono font-bold text-ember-300">
-                            {formatNumber(total)}
-                          </div>
-                          <div className="text-[10px] text-gray-500">🔥{m.fireContribution}次</div>
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
-            </MagicCard>
-
-            <MagicCard title="我的公会数据" icon={<Crown className="w-5 h-5" />}>
-              <div className="space-y-3">
-                {[
-                  { l: '金币贡献', v: '125,800', pct: 72, c: 'gold' },
-                  { l: '材料贡献', v: '2,840', pct: 45, c: 'frost' },
-                  { l: '灭火贡献', v: '48 次', pct: 86, c: 'flame' },
-                ].map((s) => (
-                  <div key={s.l}>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="text-xs text-gray-400">{s.l}</span>
-                      <span className="text-xs font-bold text-white">{s.v}</span>
-                    </div>
-                    <ProgressBar
-                      value={s.pct}
-                      variant={s.c as any}
-                      height="6px"
-                    />
-                  </div>
-                ))}
-              </div>
-              <div className="mt-4 p-3 rounded-xl bg-gradient-to-r from-ember-500/15 to-flame-500/10 border border-ember-400/30">
-                <div className="text-xs text-gray-400">综合贡献评级</div>
-                <div className="flex items-center justify-between mt-1">
-                  <div className="text-xl font-black magic-title">S+ 精英级</div>
-                  <div className="text-xs text-ember-300">超越 98% 成员</div>
-                </div>
-              </div>
-            </MagicCard>
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'upgrade' && (
-        <MagicCard title="升级中心" subtitle="共同建设强大的公会消防中心" icon={<Wrench className="w-5 h-5" />}>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {[
-              {
-                name: '联合消防中心', icon: '🏛️', level: guild.jointCenterLevel, maxLevel: 10,
-                cost: { coins: guild.upgradeProgress.target.coins, materials: guild.upgradeProgress.target.materials },
-                progress: { coins: guild.upgradeProgress.coins, materials: guild.upgradeProgress.materials },
-                perks: ['灭火速度 +5%', '救援效果 +5%', '装备库 +20格'],
-                canApplyUpgrade: true,
-              },
-              {
-                name: '公会装备库', icon: '🎒', level: guild.equipmentVaultLevel, maxLevel: 10,
-                cost: { coins: Math.round(guild.upgradeProgress.target.coins * 0.6), materials: Math.round(guild.upgradeProgress.target.materials * 1.2) },
-                progress: { coins: Math.round(guild.upgradeProgress.coins * 0.55), materials: Math.round(guild.upgradeProgress.materials * 0.7) },
-                perks: ['装备位 +10', '借出数 +2', '耐久加成 +10%'],
-                canApplyUpgrade: false,
-              },
-              {
-                name: '魔法祭坛', icon: '🔮', level: 3, maxLevel: 8,
-                cost: { coins: 800000, materials: 35000 },
-                progress: { coins: 352000, materials: 12800 },
-                perks: ['奥术属性 +8%', '魔法抗性 +12%', '专属技能解锁'],
-                canApplyUpgrade: false,
-              },
-              {
-                name: '训练营地', icon: '⚔️', level: 5, maxLevel: 10,
-                cost: { coins: 600000, materials: 28000 },
-                progress: { coins: 485000, materials: 21500 },
-                perks: ['新兵加成 +15%', '技能升级 +8%', '特殊任务解锁'],
-                canApplyUpgrade: false,
-              },
-            ].map((b) => (
-              <div key={b.name} className="p-5 rounded-2xl bg-gradient-to-br from-abyss-700/60 to-abyss-800/40 border border-gray-700/50 hover:border-ember-400/30 transition">
-                <div className="flex items-start justify-between mb-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-14 h-14 rounded-xl bg-gradient-to-br from-ember-500/40 to-flame-500/30 border border-ember-400/40 flex items-center justify-center text-3xl animate-float">
-                      {b.icon}
-                    </div>
-                    <div>
-                      <div className="font-display font-bold text-white text-lg">{b.name}</div>
-                      <div className="text-xs text-gray-400">等级 Lv.{b.level} / {b.maxLevel}</div>
-                    </div>
-                  </div>
-                  <div className="level-bar">Lv.{b.level}</div>
-                </div>
-
-                <div className="space-y-2 mb-4">
-                  <ProgressBar
-                    value={b.level}
-                    max={b.maxLevel}
-                    variant="gold"
-                    label="总等级进度"
-                    showLabel
-                  />
-                  <ProgressBar
-                    value={b.progress.coins}
-                    max={b.cost.coins}
-                    variant="flame"
-                    label={`金币 ${formatNumber(b.progress.coins)} / ${formatNumber(b.cost.coins)}`}
-                    showLabel
-                  />
-                  <ProgressBar
-                    value={b.progress.materials}
-                    max={b.cost.materials}
-                    variant="frost"
-                    label={`材料 ${formatNumber(b.progress.materials)} / ${formatNumber(b.cost.materials)}`}
-                    showLabel
-                  />
-                </div>
-
-                <div className="p-3 rounded-xl bg-abyss-900/60 border border-gray-700/50">
-                  <div className="text-xs text-ember-300 font-bold mb-2">下一级解锁加成:</div>
-                  <div className="space-y-1">
-                    {b.perks.map((p, i) => (
-                      <div key={i} className="flex items-center gap-2 text-xs text-gray-300">
-                        <span className="text-frost-300">✓</span> {p}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {b.canApplyUpgrade ? (
-                  <button
-                    onClick={() => setShowUpgradeModal(true)}
-                    className="magic-btn-gold w-full mt-4 text-sm"
-                  >
-                    申请升级
-                  </button>
-                ) : (
-                  <button className="magic-btn-ghost w-full mt-4 text-sm">
-                    {b.level >= b.maxLevel ? '已满级' : `加速升级 (贡献资源)`}
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </MagicCard>
-      )}
-
-      {activeTab === 'vault' && (
-        <MagicCard
-          title="共享装备库"
-          subtitle={`已存入 ${guild.vaultEquipment.length} 件 · 容量 ${20 + guild.equipmentVaultLevel * 10} 件`}
-          icon={<Package className="w-5 h-5" />}
-          headerRight={
-            <button
-              onClick={() => handleCreateDeposit(fireStation.equipment[0]?.id || '', fireStation.equipment[0]?.name || '')}
-              className="magic-btn-gold text-xs py-1.5 px-3"
-            >
-              <Plus className="w-3.5 h-3.5" /> 存入装备
-            </button>
-          }
-        >
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {guild.vaultEquipment.map((e) => (
-              <div key={e.id} className="p-4 rounded-xl bg-abyss-700/50 border border-gray-700/50 hover:border-frost-400/40 transition group">
-                <div className="flex items-start justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-frost-500/30 to-abyss-600 flex items-center justify-center text-2xl group-hover:scale-110 transition-transform">
-                      {({ helmet: '🪖', hose: '🧵', extinguisher: '🧯', magic_tool: '🪄', blueprint: '📜' } as Record<string, string>)[e.type]}
-                    </div>
-                  </div>
-                  <span className="tag tag-frost text-[10px]">库存: 3</span>
-                </div>
-                <div className="font-bold text-white">{e.name}</div>
-                <div className="text-xs text-gray-400 mt-1 min-h-[32px]">{e.description}</div>
-                <div className="flex items-center justify-between mt-3 pt-3 border-t border-gray-700/50">
-                  <span className="text-xs text-flame-300 font-bold">+{e.efficiencyBonus}%</span>
-                  <button
-                    onClick={() => handleCreateBorrow(e.id, e.name)}
-                    className="magic-btn-frost text-xs py-1 px-3"
-                  >
-                    申请借出
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </MagicCard>
-      )}
-
-      {activeTab === 'members' && (
-        <MagicCard
-          title={`公会成员 (${guild.members.length}人)`}
-          subtitle="三级审批权限管理体系"
-          icon={<Users className="w-5 h-5" />}
-          headerRight={
-            <button className="magic-btn-gold text-xs py-1.5 px-3">
-              <Plus className="w-3.5 h-3.5" /> 招募新成员
-            </button>
-          }
-        >
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {guild.members.map((m) => (
-              <MemberCard key={m.id} member={m} type="guild" />
-            ))}
-          </div>
-        </MagicCard>
-      )}
-
-      {activeTab === 'approvals' && (
-        <div className="space-y-4">
-          <MagicCard
-            title="待处理审批"
-            subtitle={`${visibleApprovals.length} 项等待您的决定`}
-            icon={<ShieldCheck className="w-5 h-5" />}
-            glow="flame"
-          >
-            <div className="mb-4 p-3 rounded-xl bg-abyss-700/40 border border-gray-700/40">
-              <div className="text-xs text-gray-400">
-                当前身份: <span className="text-ember-300 font-bold">{getRoleLabelForApproval(currentRole)}</span>
-                <span className="text-gray-500 ml-2">· 仅显示您权限范围内的审批项</span>
+                <ProgressBar value={matPct} variant="frost" />
               </div>
             </div>
 
-            {visibleApprovals.length === 0 ? (
-              <div className="text-center py-8 text-gray-500">
-                <Check className="w-12 h-12 mx-auto mb-2 text-ember-300 opacity-50" />
-                <p>暂无待处理审批</p>
+            <div className="mt-5 grid grid-cols-3 gap-3">
+              <div className="p-3 rounded-xl bg-flame-500/10 border border-flame-500/20 text-center">
+                <div className="text-flame-300 text-xl font-bold font-display">+{guild.buffs.speedBonus}%</div>
+                <div className="text-[11px] text-gray-400 mt-1">速度加成</div>
+              </div>
+              <div className="p-3 rounded-xl bg-ember-500/10 border border-ember-500/20 text-center">
+                <div className="text-ember-300 text-xl font-bold font-display">+{guild.buffs.effectBonus}%</div>
+                <div className="text-[11px] text-gray-400 mt-1">效果加成</div>
+              </div>
+              <div className="p-3 rounded-xl bg-frost-500/10 border border-frost-500/20 text-center">
+                <div className="text-frost-300 text-xl font-bold font-display">Lv.{guild.level}</div>
+                <div className="text-[11px] text-gray-400 mt-1">公会等级</div>
+              </div>
+            </div>
+          </MagicCard>
+
+          <MagicCard>
+            <div className="flex items-center gap-2 mb-3">
+              <Coins className="w-5 h-5 text-ember-400" />
+              <h3 className="text-lg font-bold text-white">贡献资源</h3>
+            </div>
+            <p className="text-xs text-gray-400 mb-4">金币和材料共同推动公会建设</p>
+
+            <div className="flex gap-2 mb-4">
+              <button
+                onClick={() => setContribType('coins')}
+                className={cn(
+                  'flex-1 py-2 rounded-lg text-sm border transition',
+                  contribType === 'coins'
+                    ? 'bg-ember-500/20 border-ember-400/40 text-ember-200'
+                    : 'border-gray-700/60 text-gray-400 hover:border-gray-600'
+                )}
+              >
+                💰 金币
+              </button>
+              <button
+                onClick={() => setContribType('materials')}
+                className={cn(
+                  'flex-1 py-2 rounded-lg text-sm border transition',
+                  contribType === 'materials'
+                    ? 'bg-frost-500/20 border-frost-400/40 text-frost-200'
+                    : 'border-gray-700/60 text-gray-400 hover:border-gray-600'
+                )}
+              >
+                💎 材料
+              </button>
+            </div>
+
+            <div className="flex gap-2 mb-3">
+              <input
+                type="number"
+                placeholder="输入贡献数量..."
+                value={contribAmount}
+                onChange={(e) => setContribAmount(e.target.value)}
+                className="magic-input flex-1 text-sm py-2.5"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-2 mb-4">
+              {[100, 1000, 10000].map((n) => (
+                <button
+                  key={n}
+                  onClick={() => setContribAmount(n.toString())}
+                  className="py-1.5 rounded-lg text-xs border border-gray-700/60 text-gray-400 hover:border-ember-400/50 hover:text-ember-300 transition"
+                >
+                  {n >= 1000 ? `${n / 1000}K` : n}
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={handleContribute}
+              disabled={!contribAmount || parseInt(contribAmount, 10) <= 0}
+              className="magic-btn-primary w-full py-2.5 text-sm"
+            >
+              贡献
+            </button>
+          </MagicCard>
+        </div>
+      )}
+
+      {/* 升级中心 */}
+      {activeTab === 'upgrade' && (
+        <MagicCard>
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              <div className="flex items-center gap-2">
+                <Building2 className="w-5 h-5 text-ember-400" />
+                <h3 className="text-lg font-bold text-white">联合消防中心 Lv.{guild.jointCenterLevel}</h3>
+              </div>
+              <p className="text-xs text-gray-400 mt-1">资源达标后可发起升级申请，会长批准后全员获得加成</p>
+            </div>
+            <button
+              onClick={() => setShowUpgradeModal(true)}
+              disabled={currentGuildRole === 'member'}
+              className="magic-btn-primary px-4 py-2 text-sm disabled:opacity-50"
+            >
+              <Plus className="w-4 h-4 inline mr-1" /> 申请升级
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
+            <div className="p-4 rounded-xl bg-abyss-800/40 border border-gray-700/50">
+              <div className="text-xs text-gray-400 mb-2">当前加成</div>
+              <div className="flex gap-4">
+                <div>
+                  <div className="text-flame-300 text-2xl font-bold font-display">+{guild.buffs.speedBonus}%</div>
+                  <div className="text-[11px] text-gray-400 mt-0.5">速度加成</div>
+                </div>
+                <div>
+                  <div className="text-ember-300 text-2xl font-bold font-display">+{guild.buffs.effectBonus}%</div>
+                  <div className="text-[11px] text-gray-400 mt-0.5">效果加成</div>
+                </div>
+              </div>
+            </div>
+            <div className="p-4 rounded-xl bg-abyss-800/40 border border-gray-700/50">
+              <div className="text-xs text-gray-400 mb-2">升级后加成</div>
+              <div className="flex gap-4">
+                <div>
+                  <div className="text-flame-300 text-2xl font-bold font-display">
+                    +{guild.buffs.speedBonus + 5}%
+                    <span className="text-xs ml-1 text-emerald-400">+5%</span>
+                  </div>
+                  <div className="text-[11px] text-gray-400 mt-0.5">速度加成</div>
+                </div>
+                <div>
+                  <div className="text-ember-300 text-2xl font-bold font-display">
+                    +{guild.buffs.effectBonus + 5}%
+                    <span className="text-xs ml-1 text-emerald-400">+5%</span>
+                  </div>
+                  <div className="text-[11px] text-gray-400 mt-0.5">效果加成</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <div className="flex justify-between text-sm mb-1.5">
+                <span className="text-gray-300">金币进度</span>
+                <span className={coinPct >= 100 ? 'text-emerald-300' : 'text-flame-300'}>
+                  {formatNumber(guild.upgradeProgress.coins)} / {formatNumber(guild.upgradeProgress.target.coins)}
+                </span>
+              </div>
+              <ProgressBar value={coinPct} variant="flame" />
+            </div>
+            <div>
+              <div className="flex justify-between text-sm mb-1.5">
+                <span className="text-gray-300">材料进度</span>
+                <span className={matPct >= 100 ? 'text-emerald-300' : 'text-frost-300'}>
+                  {formatNumber(guild.upgradeProgress.materials)} / {formatNumber(guild.upgradeProgress.target.materials)}
+                </span>
+              </div>
+              <ProgressBar value={matPct} variant="frost" />
+            </div>
+          </div>
+
+          {!canUpgrade && (
+            <div className="mt-4 p-3 rounded-xl bg-amber-500/10 border border-amber-400/30 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-300 mt-0.5 shrink-0" />
+              <p className="text-xs text-amber-200/90">
+                资源未凑齐时无法提交升级申请。还差
+                <span className="font-bold text-amber-100 mx-1">
+                  {Math.max(0, guild.upgradeProgress.target.coins - guild.upgradeProgress.coins).toLocaleString()} 金币
+                </span>
+                和
+                <span className="font-bold text-amber-100 mx-1">
+                  {Math.max(0, guild.upgradeProgress.target.materials - guild.upgradeProgress.materials).toLocaleString()} 材料
+                </span>
+              </p>
+            </div>
+          )}
+        </MagicCard>
+      )}
+
+      {/* 装备库 */}
+      {activeTab === 'vault' && (
+        <div className="space-y-5">
+          <MagicCard>
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Package className="w-5 h-5 text-frost-400" />
+                  <h3 className="text-lg font-bold text-white">装备共享库</h3>
+                </div>
+                <p className="text-xs text-gray-400 mt-1">{guild.vaultEquipment.length} 件装备供全员调配</p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setShowDepositModal(true)}
+                  className="magic-btn-secondary px-4 py-2 text-sm"
+                >
+                  <ArrowUpRight className="w-4 h-4 inline mr-1" /> 申请存入
+                </button>
+                <button
+                  onClick={() => { setSelectedVaultEquip(null); setShowBorrowModal(true); }}
+                  disabled={guild.vaultEquipment.length === 0}
+                  className="magic-btn-primary px-4 py-2 text-sm disabled:opacity-50"
+                >
+                  <ArrowDownToLine className="w-4 h-4 inline mr-1" /> 申请借出
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {guild.vaultEquipment.map((e) => (
+                <EquipmentCard
+                  key={e.id}
+                  item={e}
+                  showAction
+                  actionLabel="申请借出"
+                  actionVariant="ghost"
+                  onAction={() => { setSelectedVaultEquip(e); setShowBorrowModal(true); }}
+                />
+              ))}
+              {guild.vaultEquipment.length === 0 && (
+                <div className="col-span-full text-center py-10 text-gray-500 text-sm">
+                  <Package className="w-10 h-10 mx-auto mb-2 opacity-30" />
+                  装备库暂无装备
+                </div>
+              )}
+            </div>
+          </MagicCard>
+
+          {unequippedStationItems.length > 0 && (
+            <MagicCard>
+              <div className="flex items-center gap-2 mb-3">
+                <Wrench className="w-5 h-5 text-gray-400" />
+                <h3 className="text-base font-bold text-white">我的未装备物品</h3>
+                <span className="text-xs text-gray-500">（{unequippedStationItems.length}件）</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {unequippedStationItems.map((e) => (
+                  <EquipmentCard
+                    key={e.id}
+                    item={e}
+                    showAction
+                    actionLabel="申请存入"
+                    actionVariant="ghost"
+                    onAction={() => { setSelectedDepositIds([e.id]); setShowDepositModal(true); }}
+                  />
+                ))}
+              </div>
+            </MagicCard>
+          )}
+        </div>
+      )}
+
+      {/* 成员 */}
+      {activeTab === 'members' && (
+        <MagicCard>
+          <div className="flex items-center gap-2 mb-4">
+            <Users className="w-5 h-5 text-ember-400" />
+            <h3 className="text-lg font-bold text-white">公会成员</h3>
+            <span className="text-xs text-gray-500">（{guild.members.length}人）</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {guild.members.map((m) => (
+              <MemberCard key={m.id} member={m} />
+            ))}
+          </div>
+
+          <div className="mt-5">
+            <div className="flex items-center gap-2 mb-3">
+              <TrendingUp className="w-4 h-4 text-ember-400" />
+              <h3 className="text-base font-bold text-white">贡献排行榜</h3>
+            </div>
+            <div className="space-y-2">
+              {[...guild.members]
+                .sort((a, b) => b.coinContribution + b.materialContribution - a.coinContribution - a.materialContribution)
+                .slice(0, 6)
+                .map((m, i) => (
+                  <div key={m.id} className="flex items-center gap-3 p-2.5 rounded-xl bg-abyss-800/40 border border-gray-700/40">
+                    <div className={cn(
+                      'w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold',
+                      i === 0 ? 'bg-amber-500/30 text-amber-200 border border-amber-400/40' :
+                      i === 1 ? 'bg-gray-300/20 text-gray-200 border border-gray-400/40' :
+                      i === 2 ? 'bg-orange-700/30 text-orange-300 border border-orange-500/40' :
+                      'bg-gray-700/30 text-gray-400 border border-gray-600/40'
+                    )}>
+                      {i + 1}
+                    </div>
+                    <span className="text-xl">{m.avatar}</span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-medium text-white truncate">{m.name}</span>
+                        <span className={cn('px-1.5 py-0.5 text-[9px] rounded-full border', getRoleBadgeClass(m.role))}>
+                          {getRoleLabel(m.role).label}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-gray-500">
+                        扑救 {m.fireContribution} 场 · 贡献 {formatNumber(m.coinContribution)}💰 {formatNumber(m.materialContribution)}💎
+                      </div>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+        </MagicCard>
+      )}
+
+      {/* 审批中心 */}
+      {activeTab === 'approvals' && (
+        <div className="space-y-5">
+          <MagicCard>
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-ember-400" />
+                  <h3 className="text-lg font-bold text-white">待处理审批</h3>
+                </div>
+                <p className="text-xs text-gray-400 mt-1">
+                  {currentGuildRole === 'member'
+                    ? '普通成员仅可查看审批记录，无审批权限'
+                    : `${visibleApprovals.length} 项等待您的决定（当前身份：${currentRoleInfo.label}）`}
+                </p>
+              </div>
+            </div>
+
+            {currentGuildRole === 'member' ? (
+              <div className="p-6 text-center rounded-xl bg-gray-800/30 border border-gray-700/40">
+                <Eye className="w-10 h-10 mx-auto mb-2 opacity-40 text-gray-400" />
+                <p className="text-sm text-gray-400">您当前为普通成员，仅可查看下方的审批历史记录</p>
+              </div>
+            ) : visibleApprovals.length === 0 ? (
+              <div className="p-8 text-center rounded-xl bg-gray-800/30 border border-gray-700/40">
+                <Check className="w-10 h-10 mx-auto mb-2 text-emerald-400 opacity-60" />
+                <p className="text-sm text-gray-400">暂无需要您处理的申请</p>
               </div>
             ) : (
-              <div className="space-y-2.5">
-                {visibleApprovals.map((a) => (
+              <div className="space-y-3">
+                {visibleApprovals.map((app) => (
                   <div
-                    key={a.id}
-                    className="p-4 rounded-xl bg-gradient-to-r from-abyss-700/60 to-abyss-800/40 border border-gray-700/40 hover:border-ember-400/40 transition"
+                    key={app.id}
+                    className="p-4 rounded-xl bg-abyss-800/60 border border-gray-700/60 hover:border-ember-400/30 transition"
                   >
-                    <div className="flex items-start gap-3">
-                      <div className={cn(
-                        'w-12 h-12 rounded-xl border flex items-center justify-center flex-shrink-0',
-                        a.type === 'guild_borrow' ? 'bg-gradient-to-br from-frost-500/30 to-frost-600/20 border-frost-400/40' :
-                        a.type === 'guild_deposit' ? 'bg-gradient-to-br from-arcane-500/30 to-arcane-600/20 border-arcane-400/40' :
-                        'bg-gradient-to-br from-ember-500/30 to-flame-500/30 border-ember-400/40'
-                      )}>
-                        <div className={cn(
-                          'text-xl',
-                          a.type === 'guild_borrow' ? 'text-frost-300' :
-                          a.type === 'guild_deposit' ? 'text-arcane-300' :
-                          'text-ember-300'
-                        )}>
-                          {getTypeIcon(a.type)}
-                        </div>
-                      </div>
+                    <div className="flex items-start justify-between gap-3">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-white">{a.equipmentName || a.description}</span>
-                          <span className={cn('tag text-[10px]', getTypeTagClass(a.type))}>
-                            {getTypeLabel(a.type)}
+                          <span className={cn('px-2 py-0.5 text-[10px] rounded-full border flex items-center gap-1', getTypeTagClass(app.type))}>
+                            {getTypeIcon(app.type)} {getTypeLabel(app.type)}
+                          </span>
+                          {getStatusBadge(app.status)}
+                          <span className={cn('px-1.5 py-0.5 text-[9px] rounded-full border', getRoleBadgeClass(app.requiresRole))}>
+                            需{getRoleLabel(app.requiresRole).label}审批
                           </span>
                         </div>
-                        <p className="text-xs text-gray-400 mt-1">{a.description}</p>
-                        {a.targetLevel !== undefined && (
-                          <div className="flex items-center gap-2 mt-2 text-xs">
-                            <span className="text-gray-400">目标等级:</span>
-                            <span className="text-ember-300 font-bold">Lv.{a.targetLevel}</span>
+                        <div className="mt-2 flex items-center gap-2">
+                          <span className="text-lg">{app.applicantAvatar}</span>
+                          <span className="text-sm font-medium text-white">{app.applicantName}</span>
+                          <span className="text-xs text-gray-500">
+                            <Clock className="w-3 h-3 inline mr-1" />
+                            {formatTime(Math.floor((Date.now() - app.createdAt) / 1000))}前提交
+                          </span>
+                        </div>
+                        <p className="mt-2 text-sm text-gray-300">{app.description}</p>
+                        {app.type === 'guild_borrow' && app.purpose && (
+                          <p className="mt-1 text-xs text-frost-300/90">
+                            📌 用途：{app.purpose}
+                            {app.expectedReturnAt && (
+                              <span className="ml-3">
+                                ⏰ 预计归还：{formatTime(Math.max(0, Math.floor((app.expectedReturnAt - Date.now()) / 1000)))}
+                              </span>
+                            )}
+                          </p>
+                        )}
+                        {app.type === 'guild_deposit' && app.equipmentNames && (
+                          <p className="mt-1 text-xs text-ember-300/90">
+                            📦 存入清单：{app.equipmentNames.join('、')}
+                          </p>
+                        )}
+                        {app.type === 'guild_upgrade' && app.upgradeDelta && (
+                          <div className="mt-2 p-2 rounded-lg bg-flame-500/10 border border-flame-500/20">
+                            <div className="text-xs text-flame-200 flex flex-wrap gap-3">
+                              <span>等级：Lv.{app.upgradeDelta.levelFrom} → Lv.{app.upgradeDelta.levelTo}</span>
+                              <span>速度+{app.upgradeDelta.speedBonus}%</span>
+                              <span>效果+{app.upgradeDelta.effectBonus}%</span>
+                            </div>
                           </div>
                         )}
-                        <div className="flex items-center gap-1 mt-2 text-[10px]">
-                          <span className="text-gray-500">申请人:</span>
-                          <span className="text-white font-bold">{a.applicantName}</span>
-                          <span className="text-gray-500 mx-1">·</span>
-                          <span className="text-gray-500">需</span>
-                          <span className={cn(
-                            'tag text-[8px]',
-                            a.requiresRole === 'leader' ? 'tag-legendary' :
-                            a.requiresRole === 'vice_leader' ? 'tag-epic' :
-                            'tag-frost'
-                          )}>
-                            {getRoleLabelForApproval(a.requiresRole)}
-                          </span>
-                          <span className="text-gray-500 mx-1">审批</span>
-                        </div>
-                        <div className="flex items-center gap-1 mt-1 text-[10px] text-gray-500">
-                          <Clock className="w-3 h-3" />
-                          申请于 {new Date(a.createdAt).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                        </div>
                       </div>
-                      <div className="flex gap-2 flex-shrink-0">
-                        <button
-                          onClick={() => rejectGuildApplication(a.id)}
-                          className="magic-btn-ghost !px-3 !py-1.5 text-xs"
-                        >
-                          <X className="w-3.5 h-3.5" /> 拒绝
-                        </button>
-                        <button
-                          onClick={() => approveGuildApplication(a.id)}
-                          className="magic-btn-gold !px-3 !py-1.5 text-xs"
-                        >
-                          <Check className="w-3.5 h-3.5" /> 批准
-                        </button>
-                      </div>
+                      {showApproveButtons && canReview(app.requiresRole) && (
+                        <div className="flex gap-2 shrink-0">
+                          <button
+                            onClick={() => handleReject(app.id)}
+                            className="px-3 py-1.5 text-xs rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 transition flex items-center gap-1"
+                          >
+                            <X className="w-3.5 h-3.5" /> 拒绝
+                          </button>
+                          <button
+                            onClick={() => handleApprove(app)}
+                            className="px-3 py-1.5 text-xs rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition flex items-center gap-1"
+                          >
+                            <Check className="w-3.5 h-3.5" /> 批准
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -718,35 +725,51 @@ export default function Guild() {
           </MagicCard>
 
           {historyApprovals.length > 0 && (
-            <MagicCard title="审批历史" subtitle="最近10条处理记录" icon={<Clock className="w-5 h-5" />}>
+            <MagicCard>
+              <div className="flex items-center gap-2 mb-4">
+                <Clock className="w-4 h-4 text-gray-400" />
+                <h3 className="text-base font-bold text-white">审批历史</h3>
+              </div>
               <div className="space-y-2">
-                {historyApprovals.map((a) => (
-                  <div
-                    key={a.id}
-                    className="flex items-center gap-3 p-2.5 rounded-lg bg-abyss-700/30 border border-gray-700/30"
-                  >
-                    <div className={cn(
-                      'w-8 h-8 rounded-lg flex items-center justify-center',
-                      a.type === 'guild_borrow' ? 'bg-frost-500/20' :
-                      a.type === 'guild_deposit' ? 'bg-arcane-500/20' :
-                      'bg-ember-500/20'
-                    )}>
-                      {getTypeIcon(a.type)}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="font-bold text-white truncate">{a.equipmentName || a.description}</span>
-                        <span className={cn('tag text-[9px]', getTypeTagClass(a.type))}>
-                          {getTypeLabel(a.type)}
+                {historyApprovals.map((app) => (
+                  <div key={app.id} className="p-3 rounded-xl bg-abyss-800/40 border border-gray-700/50">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap min-w-0">
+                        <span className={cn('px-1.5 py-0.5 text-[9px] rounded-full border flex items-center gap-0.5', getTypeTagClass(app.type))}>
+                          {getTypeIcon(app.type)} {getTypeLabel(app.type)}
                         </span>
-                        <span className={cn('tag text-[9px]', a.status === 'approved' ? 'tag-rare' : 'tag-common')}>
-                          {a.status === 'approved' ? '已批准' : '已拒绝'}
+                        {getStatusBadge(app.status)}
+                        <span className="text-sm font-medium text-white truncate">{app.applicantName}</span>
+                        {app.reviewerName && (
+                          <span className="text-[11px] text-gray-400">
+                            → {app.reviewerName}
+                            {app.reviewerRole && (
+                              <span className={cn('ml-1 px-1 py-0.5 rounded-full border text-[9px]', getRoleBadgeClass(app.reviewerRole))}>
+                                {getRoleLabel(app.reviewerRole).label}
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </div>
+                      {app.reviewedAt && (
+                        <span className="text-[11px] text-gray-500 shrink-0">
+                          {formatTime(Math.floor((Date.now() - app.reviewedAt) / 1000))}前
                         </span>
-                      </div>
-                      <div className="text-[10px] text-gray-500 mt-0.5">
-                        {a.reviewerName} · {new Date(a.reviewedAt!).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                      </div>
+                      )}
                     </div>
+                    <p className="mt-1.5 text-xs text-gray-300">{app.description}</p>
+                    {app.type === 'guild_upgrade' && app.upgradeDelta && (
+                      <div className="mt-1.5 flex flex-wrap gap-3 text-[11px]">
+                        <span className="text-flame-300">等级 Lv.{app.upgradeDelta.levelFrom}→Lv.{app.upgradeDelta.levelTo}</span>
+                        <span className="text-ember-300">速度+{app.upgradeDelta.speedBonus}%</span>
+                        <span className="text-ember-300">效果+{app.upgradeDelta.effectBonus}%</span>
+                        {app.upgradeDelta.resourcesSpent && (
+                          <span className="text-gray-400">
+                            消耗 {app.upgradeDelta.resourcesSpent.coins.toLocaleString()}💰 + {app.upgradeDelta.resourcesSpent.materials.toLocaleString()}💎
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -755,72 +778,260 @@ export default function Guild() {
         </div>
       )}
 
-      {showUpgradeModal && (
+      {/* 借出 Modal */}
+      {showBorrowModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md bg-gradient-to-br from-abyss-800 to-abyss-900 border border-ember-400/30 rounded-2xl shadow-2xl overflow-hidden">
-            <div className="p-5 border-b border-gray-700/50">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xl font-display font-black magic-title">申请升级联合中心</h3>
-                <button
-                  onClick={() => setShowUpgradeModal(false)}
-                  className="w-8 h-8 rounded-lg hover:bg-abyss-700/50 flex items-center justify-center text-gray-400 hover:text-white transition"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+          <div className="magic-card w-full max-w-lg">
+            <div className="flex items-center gap-2 mb-4">
+              <ArrowDownToLine className="w-5 h-5 text-frost-400" />
+              <h3 className="text-lg font-bold text-white">申请借出装备</h3>
             </div>
-            <div className="p-5 space-y-4">
-              <div className="p-4 rounded-xl bg-gradient-to-br from-ember-500/10 to-transparent border border-ember-400/30">
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-ember-500 to-flame-400 flex items-center justify-center text-2xl">
-                    🏛️
-                  </div>
-                  <div>
-                    <div className="font-bold text-white">联合消防中心</div>
-                    <div className="text-xs text-gray-400">
-                      Lv.{guild.jointCenterLevel} → Lv.{guild.jointCenterLevel + 1}
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-3 space-y-1.5 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-gray-400">所需金币</span>
-                    <span className="text-ember-300 font-bold">{formatNumber(guild.upgradeProgress.target.coins - guild.upgradeProgress.coins)}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-gray-400">所需材料</span>
-                    <span className="text-frost-300 font-bold">{formatNumber(guild.upgradeProgress.target.materials - guild.upgradeProgress.materials)}</span>
-                  </div>
-                </div>
-              </div>
 
-              <div className="p-3 rounded-xl bg-abyss-900/50 border border-gray-700/50">
-                <div className="text-xs text-ember-300 font-bold mb-2">升级后加成:</div>
-                <div className="space-y-1">
-                  {['灭火速度 +5%', '救援效果 +5%', '装备库 +20格'].map((p, i) => (
-                    <div key={i} className="flex items-center gap-2 text-xs text-gray-300">
-                      <span className="text-frost-300">✓</span> {p}
-                    </div>
+            {!selectedVaultEquip ? (
+              <div>
+                <p className="text-sm text-gray-400 mb-3">选择要借出的装备：</p>
+                <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
+                  {guild.vaultEquipment.map((e) => (
+                    <button
+                      key={e.id}
+                      onClick={() => setSelectedVaultEquip(e)}
+                      className="w-full text-left p-3 rounded-xl bg-abyss-700/50 border border-gray-700/50 hover:border-frost-400/40 hover:bg-abyss-600/40 transition"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="text-2xl">
+                          {({ helmet: '🪖', hose: '🧵', extinguisher: '🧯', magic_tool: '🪄', blueprint: '📜' } as Record<string, string>)[e.type]}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium text-white">{e.name}</div>
+                          <div className="text-xs text-gray-400">效率 +{e.efficiencyBonus}% · {getRarityLabel(e.rarity)}</div>
+                        </div>
+                      </div>
+                    </button>
                   ))}
                 </div>
               </div>
-
-              <div className="text-xs text-gray-400">
-                该申请需要 <span className="text-ember-300 font-bold">会长</span> 审批，批准后将消耗公会资源完成升级
+            ) : (
+              <div className="space-y-4">
+                <div className="p-3 rounded-xl bg-abyss-700/50 border border-gray-700/50">
+                  <div className="text-xs text-gray-400 mb-1">已选择装备</div>
+                  <div className="flex items-center gap-3">
+                    <div className="text-3xl">
+                      {({ helmet: '🪖', hose: '🧵', extinguisher: '🧯', magic_tool: '🪄', blueprint: '📜' } as Record<string, string>)[selectedVaultEquip.type]}
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-white">{selectedVaultEquip.name}</div>
+                      <div className="text-xs text-gray-400">效率 +{selectedVaultEquip.efficiencyBonus}% · {getRarityLabel(selectedVaultEquip.rarity)}</div>
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs text-gray-300 block mb-1.5">使用用途</label>
+                  <textarea
+                    value={borrowPurpose}
+                    onChange={(e) => setBorrowPurpose(e.target.value)}
+                    placeholder="详细说明使用场景，例如：参与远古火龙苏醒救援任务..."
+                    rows={3}
+                    className="magic-input w-full text-sm resize-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-300 block mb-1.5">预计归还时间（{borrowReturnHours}小时后）</label>
+                  <input
+                    type="range"
+                    min={1}
+                    max={72}
+                    value={borrowReturnHours}
+                    onChange={(e) => setBorrowReturnHours(parseInt(e.target.value, 10))}
+                    className="w-full accent-ember-400"
+                  />
+                  <div className="flex justify-between text-[10px] text-gray-500 mt-1">
+                    <span>1小时</span>
+                    <span>24小时</span>
+                    <span>72小时</span>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button onClick={() => { setShowBorrowModal(false); setSelectedVaultEquip(null); setBorrowPurpose(''); }} className="magic-btn-ghost flex-1 py-2 text-sm">
+                    取消
+                  </button>
+                  <button
+                    onClick={() => setSelectedVaultEquip(null)}
+                    className="magic-btn-secondary px-4 py-2 text-sm"
+                  >
+                    重新选择
+                  </button>
+                  <button
+                    onClick={handleSubmitBorrow}
+                    disabled={!borrowPurpose.trim()}
+                    className="magic-btn-primary flex-1 py-2 text-sm disabled:opacity-50"
+                  >
+                    提交申请
+                  </button>
+                </div>
               </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 存入 Modal */}
+      {showDepositModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="magic-card w-full max-w-lg max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <ArrowUpRight className="w-5 h-5 text-ember-400" />
+                <h3 className="text-lg font-bold text-white">申请存入装备</h3>
+              </div>
+              {selectedDepositIds.length > 0 && (
+                <span className="px-2 py-0.5 text-xs rounded-full bg-ember-500/20 text-ember-300 border border-ember-400/40">
+                  已选 {selectedDepositIds.length} 件
+                </span>
+              )}
             </div>
-            <div className="p-5 border-t border-gray-700/50 flex gap-3">
-              <button
-                onClick={() => setShowUpgradeModal(false)}
-                className="magic-btn-ghost flex-1"
-              >
+
+            {unequippedStationItems.length === 0 ? (
+              <div className="py-10 text-center">
+                <Package className="w-10 h-10 mx-auto mb-2 opacity-30 text-gray-400" />
+                <p className="text-sm text-gray-500">您暂无可存入的未装备物品</p>
+              </div>
+            ) : (
+              <>
+                <p className="text-xs text-gray-400 mb-3">可多选，提交后等待副会长审批：</p>
+                <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                  {unequippedStationItems.map((e) => {
+                    const checked = selectedDepositIds.includes(e.id);
+                    return (
+                      <button
+                        key={e.id}
+                        onClick={() => handleToggleDeposit(e.id)}
+                        className={cn(
+                          'w-full text-left p-3 rounded-xl border transition flex items-center gap-3',
+                          checked
+                            ? 'bg-ember-500/15 border-ember-400/40'
+                            : 'bg-abyss-700/50 border-gray-700/50 hover:border-ember-400/30'
+                        )}
+                      >
+                        <div className={cn(
+                          'w-5 h-5 rounded flex items-center justify-center border shrink-0 transition',
+                          checked
+                            ? 'bg-ember-500 border-ember-400 text-white'
+                            : 'border-gray-600'
+                        )}>
+                          {checked && <Check className="w-3 h-3" />}
+                        </div>
+                        <div className="text-2xl">
+                          {({ helmet: '🪖', hose: '🧵', extinguisher: '🧯', magic_tool: '🪄', blueprint: '📜' } as Record<string, string>)[e.type]}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium text-white">{e.name}</div>
+                          <div className="text-xs text-gray-400">效率 +{e.efficiencyBonus}% · {getRarityLabel(e.rarity)}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-2 mt-4 pt-4 border-t border-gray-700/40">
+                  <button onClick={() => { setShowDepositModal(false); setSelectedDepositIds([]); }} className="magic-btn-ghost flex-1 py-2 text-sm">
+                    取消
+                  </button>
+                  <button
+                    onClick={handleSubmitDeposit}
+                    disabled={selectedDepositIds.length === 0}
+                    className="magic-btn-primary flex-1 py-2 text-sm disabled:opacity-50"
+                  >
+                    提交申请（{selectedDepositIds.length}件）
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 升级 Modal */}
+      {showUpgradeModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="magic-card w-full max-w-md">
+            <div className="flex items-center gap-2 mb-4">
+              <TrendingUp className="w-5 h-5 text-flame-400" />
+              <h3 className="text-lg font-bold text-white">申请升级联合消防中心</h3>
+            </div>
+
+            <div className="space-y-3 mb-5">
+              <div className="p-4 rounded-xl bg-abyss-800/60 border border-gray-700/50">
+                <div className="text-xs text-gray-400 mb-2">目标等级</div>
+                <div className="text-flame-300 text-2xl font-bold font-display">
+                  Lv.{guild.jointCenterLevel} → Lv.{guild.jointCenterLevel + 1}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3 rounded-xl bg-flame-500/10 border border-flame-500/20">
+                  <div className="text-[11px] text-gray-400">当前速度</div>
+                  <div className="text-flame-300 text-lg font-bold">+{guild.buffs.speedBonus}%</div>
+                </div>
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
+                  <div className="text-[11px] text-gray-400">升级后速度</div>
+                  <div className="text-emerald-300 text-lg font-bold">+{guild.buffs.speedBonus + 5}%</div>
+                </div>
+                <div className="p-3 rounded-xl bg-ember-500/10 border border-ember-500/20">
+                  <div className="text-[11px] text-gray-400">当前效果</div>
+                  <div className="text-ember-300 text-lg font-bold">+{guild.buffs.effectBonus}%</div>
+                </div>
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
+                  <div className="text-[11px] text-gray-400">升级后效果</div>
+                  <div className="text-emerald-300 text-lg font-bold">+{guild.buffs.effectBonus + 5}%</div>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-gray-800/40 border border-gray-700/50">
+                <div className="text-xs text-gray-400 mb-1.5">资源消耗（批准时从公会库扣除）</div>
+                <div className="flex gap-4 text-sm">
+                  <span className="text-flame-300">💰 {guild.upgradeProgress.target.coins.toLocaleString()} 金币</span>
+                  <span className="text-frost-300">💎 {guild.upgradeProgress.target.materials.toLocaleString()} 材料</span>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="text-gray-400">金币进度</span>
+                    <span className={coinPct >= 100 ? 'text-emerald-300' : 'text-flame-300'}>
+                      {guild.upgradeProgress.coins.toLocaleString()} / {guild.upgradeProgress.target.coins.toLocaleString()}
+                    </span>
+                  </div>
+                  <ProgressBar value={coinPct} variant="flame" />
+                </div>
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="text-gray-400">材料进度</span>
+                    <span className={matPct >= 100 ? 'text-emerald-300' : 'text-frost-300'}>
+                      {guild.upgradeProgress.materials.toLocaleString()} / {guild.upgradeProgress.target.materials.toLocaleString()}
+                    </span>
+                  </div>
+                  <ProgressBar value={matPct} variant="frost" />
+                </div>
+              </div>
+
+              {!canUpgrade && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/30 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-300 mt-0.5 shrink-0" />
+                  <p className="text-xs text-amber-200/90">资源不足，暂无法提交升级申请</p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2">
+              <button onClick={() => setShowUpgradeModal(false)} className="magic-btn-ghost flex-1 py-2 text-sm">
                 取消
               </button>
               <button
-                onClick={handleCreateUpgrade}
-                className="magic-btn-gold flex-1"
+                onClick={handleSubmitUpgrade}
+                disabled={!canUpgrade || currentGuildRole === 'member'}
+                className="magic-btn-primary flex-1 py-2 text-sm disabled:opacity-50"
               >
-                提交申请
+                提交升级申请
               </button>
             </div>
           </div>
@@ -828,4 +1039,8 @@ export default function Guild() {
       )}
     </div>
   );
+}
+
+function getRarityLabel(r: string) {
+  return r === 'legendary' ? '传说' : r === 'epic' ? '史诗' : r === 'rare' ? '稀有' : '普通';
 }

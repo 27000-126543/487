@@ -488,9 +488,11 @@ const buildInitialGuildApplications = (): GuildApplication[] => [
     applicantAvatar: '⚡',
     equipmentId: 'vault-2',
     equipmentName: '公会共享·永冻屏障杖',
+    purpose: '参与远古火龙苏醒救援任务，需要冰冻系装备压制龙焰',
+    expectedReturnAt: Date.now() + 7200000,
     createdAt: Date.now() - 1800000,
     requiresRole: 'logistics',
-    description: '参与远古火龙苏醒救援任务，需借出永冻屏障杖',
+    description: '申请借出【公会共享·永冻屏障杖】，用途：参与远古火龙苏醒救援任务，预计2小时后归还',
   },
   {
     id: 'gapp-002',
@@ -499,11 +501,11 @@ const buildInitialGuildApplications = (): GuildApplication[] => [
     applicantId: 'gm-5',
     applicantName: '大地·石心守卫',
     applicantAvatar: '🪨',
-    equipmentId: 'deposit-001',
-    equipmentName: '秘银·高压灭火器 x3',
+    equipmentIds: ['deposit-001', 'deposit-002'],
+    equipmentNames: ['秘银·高压灭火器 x3', '符文·加固水带'],
     createdAt: Date.now() - 3200000,
     requiresRole: 'vice_leader',
-    description: '捐赠3件秘银灭火器存入公会装备库',
+    description: '申请存入装备共2件：秘银·高压灭火器 x3、符文·加固水带',
   },
   {
     id: 'gapp-003',
@@ -515,7 +517,7 @@ const buildInitialGuildApplications = (): GuildApplication[] => [
     targetLevel: 6,
     createdAt: Date.now() - 4500000,
     requiresRole: 'leader',
-    description: '提议将联合消防中心升级至Lv.6',
+    description: '申请升级联合消防中心至 Lv.6（速度+5%、效果+5%）',
   },
 ];
 

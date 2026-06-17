@@ -14,6 +14,8 @@ import {
   Check,
   Clock,
   AlertTriangle,
+  ChevronDown,
+  Lock,
 } from 'lucide-react';
 import { useGameStore } from '../store/gameStore';
 import MagicCard from '../components/common/MagicCard';
@@ -36,9 +38,23 @@ const ROLES: { k: MemberRole; l: string }[] = [
   { k: 'chief', l: '首席消防官' },
 ];
 
+const STATION_ROLE_OPTIONS: { role: MemberRole; label: string; icon: string }[] = [
+  { role: 'chief', label: '首席消防官', icon: '👑' },
+  { role: 'lieutenant', label: '副官', icon: '🛡️' },
+  { role: 'firefighter', label: '消防员', icon: '🔥' },
+];
+
+const getStationRoleLabel = (role?: MemberRole) => {
+  if (!role) return '—';
+  const r = STATION_ROLE_OPTIONS.find((o) => o.role === role);
+  return r ? r.label : role;
+};
+
 export default function FireStation() {
   const {
     fireStation,
+    currentStationRole,
+    setCurrentStationRole,
     updateBuildingStyle,
     equipItem,
     createRecruitApproval,
@@ -49,6 +65,8 @@ export default function FireStation() {
   const [activeTab, setActiveTab] = useState<'building' | 'engines' | 'equipment' | 'members' | 'approvals'>('building');
   const [selectedEq, setSelectedEq] = useState<string | null>(null);
   const [showRecruitModal, setShowRecruitModal] = useState(false);
+  const [showRoleDropdown, setShowRoleDropdown] = useState(false);
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
   const [recruitForm, setRecruitForm] = useState({
     name: '',
     avatar: '🔥',
@@ -60,12 +78,16 @@ export default function FireStation() {
   const avgSkill = Math.round(fireStation.members.reduce((s, m) => s + m.skillLevel, 0) / fireStation.members.length * 1.2);
   const coinPct = Math.min(100, fireStation.coins / 2000);
 
+  const canReviewApprovals = currentStationRole === 'chief';
+  const canViewApprovalsTab = true;
+  const currentRoleMeta = STATION_ROLE_OPTIONS.find((r) => r.role === currentStationRole)!;
+
   const pendingApprovals = useMemo(
     () => fireStation.approvalRecords.filter((a) => a.status === 'pending'),
     [fireStation.approvalRecords]
   );
   const historyApprovals = useMemo(
-    () => fireStation.approvalRecords.filter((a) => a.status !== 'pending').slice(0, 10),
+    () => fireStation.approvalRecords.filter((a) => a.status !== 'pending').slice(0, 15),
     [fireStation.approvalRecords]
   );
 
@@ -106,15 +128,75 @@ export default function FireStation() {
     }],
   };
 
+  const showToast = (type: 'success' | 'error', msg: string) => {
+    setToast({ type, msg });
+    setTimeout(() => setToast(null), 2500);
+  };
+
   const handleRecruitSubmit = () => {
     if (!recruitForm.name.trim()) return;
     createRecruitApproval(recruitForm);
     setShowRecruitModal(false);
     setRecruitForm({ name: '', avatar: '🔥', skillLevel: 30, targetRole: 'firefighter' });
+    showToast('success', '招募申请已提交，等待首席审批');
+  };
+
+  const handlePromote = (memberId: string) => {
+    if (!canReviewApprovals && currentStationRole !== 'firefighter') {
+      createPromoteApproval(memberId);
+      showToast('success', '晋升申请已提交，等待首席审批');
+    } else if (currentStationRole === 'firefighter') {
+      showToast('error', '普通消防员无权限发起晋升');
+    } else {
+      createPromoteApproval(memberId);
+      showToast('success', '晋升申请已提交');
+    }
+  };
+
+  const handleApprove = (id: string) => {
+    if (!canReviewApprovals) {
+      showToast('error', '仅首席消防官可批准申请');
+      return;
+    }
+    approveApproval(id);
+    showToast('success', '申请已批准');
+  };
+
+  const handleReject = (id: string) => {
+    if (!canReviewApprovals) {
+      showToast('error', '仅首席消防官可拒绝申请');
+      return;
+    }
+    rejectApproval(id);
+    showToast('success', '申请已拒绝');
+  };
+
+  const renderPromoteChange = (prev?: MemberRole, target?: MemberRole) => {
+    if (!prev || !target) return null;
+    return (
+      <div className="flex items-center gap-1.5 mt-1.5 text-xs">
+        <span className="text-gray-400">职位变更:</span>
+        <span className="text-gray-300 font-bold">{getStationRoleLabel(prev)}</span>
+        <span className="text-ember-400">→</span>
+        <span className="text-ember-300 font-bold">{getStationRoleLabel(target)}</span>
+      </div>
+    );
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 relative">
+      {toast && (
+        <div className={cn(
+          'fixed top-5 right-5 z-[100] px-5 py-3 rounded-xl shadow-2xl text-sm font-bold flex items-center gap-2 animate-pulse',
+          toast.type === 'success'
+            ? 'bg-gradient-to-r from-ember-500/30 to-flame-500/30 border border-ember-400/50 text-ember-200'
+            : 'bg-gradient-to-r from-flame-600/30 to-red-700/30 border border-flame-400/50 text-flame-200'
+        )}>
+          {toast.type === 'success' ? <Check className="w-4 h-4" /> : <X className="w-4 h-4" />}
+          {toast.msg}
+        </div>
+      )}
+
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-display font-black magic-title">{fireStation.name}</h2>
@@ -123,6 +205,39 @@ export default function FireStation() {
           </p>
         </div>
         <div className="flex items-center gap-3 flex-wrap">
+          <div className="relative">
+            <button
+              onClick={() => setShowRoleDropdown(!showRoleDropdown)}
+              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-ember-500/20 to-flame-500/20 border border-ember-400/40 hover:border-ember-300/60 transition"
+            >
+              <span className="text-lg">{currentRoleMeta.icon}</span>
+              <span className="text-sm font-bold text-white">{currentRoleMeta.label}</span>
+              <ChevronDown className={cn('w-4 h-4 text-gray-400 transition', showRoleDropdown && 'rotate-180')} />
+            </button>
+            {showRoleDropdown && (
+              <div className="absolute top-full right-0 mt-2 w-44 rounded-xl bg-abyss-800 border border-gray-700/60 shadow-2xl overflow-hidden z-50">
+                {STATION_ROLE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.role}
+                    onClick={() => {
+                      setCurrentStationRole(opt.role);
+                      setShowRoleDropdown(false);
+                    }}
+                    className={cn(
+                      'w-full flex items-center gap-2 px-4 py-2.5 text-sm transition',
+                      currentStationRole === opt.role
+                        ? 'bg-gradient-to-r from-ember-500/25 to-flame-500/25 text-ember-200 font-bold'
+                        : 'text-gray-300 hover:bg-abyss-700/60 hover:text-white'
+                    )}
+                  >
+                    <span className="text-base">{opt.icon}</span>
+                    <span>{opt.label}</span>
+                    {currentStationRole === opt.role && <Check className="w-4 h-4 ml-auto text-ember-300" />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-ember-500/15 border border-ember-400/40">
             <Shield className="w-4 h-4 text-ember-300" />
             <span className="text-sm text-white font-bold">排名 #{Math.ceil(fireStation.score / 10000)}</span>
@@ -310,12 +425,14 @@ export default function FireStation() {
               subtitle={`${fireStation.members.length} 名成员`}
               icon={<Users className="w-5 h-5" />}
               headerRight={
-                <button
-                  onClick={() => setShowRecruitModal(true)}
-                  className="magic-btn-gold text-xs py-1.5 px-3"
-                >
-                  <Plus className="w-3.5 h-3.5" /> 招募新成员
-                </button>
+                canReviewApprovals && (
+                  <button
+                    onClick={() => setShowRecruitModal(true)}
+                    className="magic-btn-gold text-xs py-1.5 px-3"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> 招募新成员
+                  </button>
+                )
               }
             >
               <div className="space-y-3">
@@ -339,8 +456,8 @@ export default function FireStation() {
                       <MemberCard
                         member={m}
                         showPromote
-                        canPromote={m.role === 'firefighter' && m.skillLevel >= 50 && m.status === 'idle'}
-                        onPromote={() => createPromoteApproval(m.id)}
+                        canPromote={m.role === 'firefighter' && m.skillLevel >= 50 && m.status === 'idle' && (canReviewApprovals || currentStationRole === 'lieutenant')}
+                        onPromote={() => handlePromote(m.id)}
                       />
                       {m.status === 'resting' && m.restTimer > 0 && (
                         <div className="absolute top-2 right-2 z-10 flex items-center gap-1 px-2 py-1 rounded-full bg-frost-500/20 border border-frost-400/40 text-[10px] text-frost-300">
@@ -356,9 +473,19 @@ export default function FireStation() {
 
           {activeTab === 'approvals' && (
             <div className="space-y-4">
+              {!canReviewApprovals && (
+                <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-frost-500/10 border border-frost-400/30 text-sm text-frost-200">
+                  <Lock className="w-4 h-4 flex-shrink-0" />
+                  <span>
+                    当前身份：<span className="font-bold">{currentRoleMeta.label}</span>
+                    {currentStationRole === 'lieutenant' ? ' · 仅可查看记录，批准/拒绝请联系首席消防官' : ' · 无审批权限'}
+                  </span>
+                </div>
+              )}
+
               <MagicCard
                 title="待处理审批"
-                subtitle={`${pendingApprovals.length} 项等待您的决定`}
+                subtitle={`${pendingApprovals.length} 项等待处理`}
                 icon={<ShieldCheck className="w-5 h-5" />}
                 glow="flame"
               >
@@ -386,11 +513,12 @@ export default function FireStation() {
                               </span>
                             </div>
                             <p className="text-xs text-gray-400 mt-1">{a.description}</p>
+                            {a.type === 'promote' && a.previousRole && a.targetRole && renderPromoteChange(a.previousRole, a.targetRole)}
                             {a.targetRole && (
                               <div className="flex items-center gap-2 mt-2 text-xs">
                                 <span className="text-gray-400">申请职位:</span>
                                 <span className="text-ember-300 font-bold">
-                                  {a.targetRole === 'firefighter' ? '消防员' : a.targetRole === 'lieutenant' ? '副官' : '首席消防官'}
+                                  {getStationRoleLabel(a.targetRole)}
                                 </span>
                                 {a.targetSkill && (
                                   <>
@@ -408,14 +536,22 @@ export default function FireStation() {
                           </div>
                           <div className="flex gap-2 flex-shrink-0">
                             <button
-                              onClick={() => rejectApproval(a.id)}
-                              className="magic-btn-ghost !px-3 !py-1.5 text-xs"
+                              onClick={() => handleReject(a.id)}
+                              disabled={!canReviewApprovals}
+                              className={cn(
+                                'magic-btn-ghost !px-3 !py-1.5 text-xs',
+                                !canReviewApprovals && 'opacity-50 cursor-not-allowed'
+                              )}
                             >
                               <X className="w-3.5 h-3.5" /> 拒绝
                             </button>
                             <button
-                              onClick={() => approveApproval(a.id)}
-                              className="magic-btn-gold !px-3 !py-1.5 text-xs"
+                              onClick={() => handleApprove(a.id)}
+                              disabled={!canReviewApprovals}
+                              className={cn(
+                                'magic-btn-gold !px-3 !py-1.5 text-xs',
+                                !canReviewApprovals && 'opacity-50 cursor-not-allowed'
+                              )}
                             >
                               <Check className="w-3.5 h-3.5" /> 批准
                             </button>
@@ -428,16 +564,16 @@ export default function FireStation() {
               </MagicCard>
 
               {historyApprovals.length > 0 && (
-                <MagicCard title="审批历史" subtitle="最近10条处理记录" icon={<Clock className="w-5 h-5" />}>
+                <MagicCard title="审批历史" subtitle="最近15条处理记录" icon={<Clock className="w-5 h-5" />}>
                   <div className="space-y-2">
                     {historyApprovals.map((a) => (
                       <div
                         key={a.id}
-                        className="flex items-center gap-3 p-2.5 rounded-lg bg-abyss-700/30 border border-gray-700/30"
+                        className="flex items-start gap-3 p-3 rounded-lg bg-abyss-700/30 border border-gray-700/30"
                       >
-                        <div className="text-xl flex-shrink-0">{a.applicantAvatar}</div>
+                        <div className="text-xl flex-shrink-0 mt-0.5">{a.applicantAvatar}</div>
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 text-xs">
+                          <div className="flex items-center gap-2 text-xs flex-wrap">
                             <span className="font-bold text-white">{a.applicantName}</span>
                             <span className={cn('tag text-[9px]', a.type === 'recruit' ? 'tag-frost' : 'tag-epic')}>
                               {a.type === 'recruit' ? '招募' : '晋升'}
@@ -446,8 +582,21 @@ export default function FireStation() {
                               {a.status === 'approved' ? '已批准' : '已拒绝'}
                             </span>
                           </div>
-                          <div className="text-[10px] text-gray-500 mt-0.5">
-                            {a.reviewerName} · {new Date(a.reviewedAt!).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                          <div className="text-[11px] text-gray-400 mt-1">{a.description}</div>
+                          {a.type === 'promote' && a.previousRole && a.targetRole && renderPromoteChange(a.previousRole, a.targetRole)}
+                          <div className="flex items-center gap-2 mt-1.5 text-[10px] text-gray-500">
+                            {a.reviewerName && (
+                              <>
+                                <span>审批人: <span className="text-gray-300">{a.reviewerName}</span></span>
+                                {a.reviewerRole && (
+                                  <span className="text-ember-300">({getStationRoleLabel(a.reviewerRole)})</span>
+                                )}
+                                <span>·</span>
+                              </>
+                            )}
+                            <span>
+                              {a.reviewedAt ? new Date(a.reviewedAt).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
+                            </span>
                           </div>
                         </div>
                       </div>
