@@ -1,5 +1,6 @@
+import { Clock, TrendingUp } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import { getRoleLabel, getStatusLabel } from '../../utils/calculator';
+import { getRoleLabel, getStatusLabel, formatTime } from '../../utils/calculator';
 import type { Member, GuildMember } from '../../types';
 
 interface MemberCardProps {
@@ -57,6 +58,12 @@ export default function MemberCard({
             <span className={cn('tag text-[10px]', role.className)}>{role.label}</span>
             {'skillLevel' in member && (
               <span className="level-bar">Lv.{member.skillLevel}</span>
+            )}
+            {'restTimer' in member && member.status === 'resting' && member.restTimer > 0 && (
+              <span className="flex items-center gap-0.5 text-[10px] text-frost-300 font-mono">
+                <Clock className="w-3 h-3" />
+                {formatTime(member.restTimer)}
+              </span>
             )}
             {type === 'guild' && 'fireContribution' in member && (
               <span className="text-xs text-ember-300">🔥{member.fireContribution}次</span>

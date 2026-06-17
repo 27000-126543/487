@@ -9,6 +9,8 @@ export type FireEventStatus = 'active' | 'assigned' | 'resolved' | 'failed';
 export type Strategy = 'water' | 'magic_isolate' | 'breach';
 export type ListingStatus = 'active' | 'sold' | 'expired';
 export type GuildRole = 'leader' | 'vice_leader' | 'logistics' | 'member';
+export type ApprovalType = 'recruit' | 'promote' | 'guild_borrow' | 'guild_deposit' | 'guild_upgrade';
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
 export interface FireEngine {
   id: string;
@@ -38,8 +40,69 @@ export interface Member {
   role: MemberRole;
   skillLevel: number;
   status: MemberStatus;
+  restTimer: number;
   joinedAt: number;
   avatar: string;
+}
+
+export interface ApprovalRecord {
+  id: string;
+  type: ApprovalType;
+  status: ApprovalStatus;
+  applicantId: string;
+  applicantName: string;
+  applicantAvatar: string;
+  targetRole?: MemberRole;
+  targetSkill?: number;
+  previousRole?: MemberRole;
+  equipment?: Equipment;
+  upgradeType?: 'joint_center' | 'equipment_vault';
+  upgradeLevel?: number;
+  upgradeDelta?: {
+    speedBonus?: number;
+    effectBonus?: number;
+    levelFrom?: number;
+    levelTo?: number;
+    resourcesSpent?: { coins: number; materials: number };
+  };
+  contributeAmount?: { coins?: number; materials?: number };
+  createdAt: number;
+  reviewedAt?: number;
+  reviewerName?: string;
+  reviewerRole?: MemberRole;
+  description: string;
+}
+
+export type GuildApplicationType = 'guild_borrow' | 'guild_deposit' | 'guild_upgrade';
+
+export interface GuildApplication {
+  id: string;
+  type: GuildApplicationType;
+  status: ApprovalStatus;
+  applicantId: string;
+  applicantName: string;
+  applicantAvatar: string;
+  equipmentId?: string;
+  equipmentName?: string;
+  equipmentIds?: string[];
+  equipmentNames?: string[];
+  equipment?: Equipment;
+  purpose?: string;
+  expectedReturnAt?: number;
+  targetLevel?: number;
+  upgradeDelta?: {
+    speedBonus?: number;
+    effectBonus?: number;
+    levelFrom?: number;
+    levelTo?: number;
+    resourcesSpent?: { coins: number; materials: number };
+  };
+  requiresRole: GuildRole;
+  createdAt: number;
+  reviewedAt?: number;
+  reviewerName?: string;
+  reviewerRole?: GuildRole;
+  description: string;
 }
 
 export interface FireStation {
@@ -50,6 +113,7 @@ export interface FireStation {
   fireEngines: FireEngine[];
   equipment: Equipment[];
   members: Member[];
+  approvalRecords: ApprovalRecord[];
   efficiency: number;
   rescueRange: number;
   score: number;
@@ -98,6 +162,8 @@ export interface TradeDeal {
   sellerId: string;
   sellerName: string;
   itemName: string;
+  itemType: EquipmentType;
+  itemRarity: EquipmentRarity;
   price: number;
   dealTime: number;
 }
@@ -119,6 +185,7 @@ export interface Guild {
   jointCenterLevel: number;
   equipmentVaultLevel: number;
   members: GuildMember[];
+  guildApplications: GuildApplication[];
   upgradeProgress: {
     coins: number;
     materials: number;

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import ReactECharts from 'echarts-for-react';
 import {
   Building2,
@@ -9,6 +9,11 @@ import {
   Crown,
   Shield,
   Target,
+  Plus,
+  X,
+  Check,
+  Clock,
+  AlertTriangle,
 } from 'lucide-react';
 import { useGameStore } from '../store/gameStore';
 import MagicCard from '../components/common/MagicCard';
@@ -18,25 +23,51 @@ import EquipmentCard from '../components/common/EquipmentCard';
 import {
   getBuildingStyleInfo,
   formatNumber,
+  formatTime,
 } from '../utils/calculator';
-import type { BuildingStyle } from '../types';
+import type { BuildingStyle, MemberRole } from '../types';
 import { cn } from '../lib/utils';
 
 const styles: BuildingStyle[] = ['flame_fortress', 'water_tower', 'wind_fortress'];
+const AVATARS = ['🔥', '❄️', '⚡', '🌪️', '🛡️', '✨', '💎', '🪨', '🌟', '💠', '🔮', '⚔️'];
+const ROLES: { k: MemberRole; l: string }[] = [
+  { k: 'firefighter', l: '消防员' },
+  { k: 'lieutenant', l: '副官' },
+  { k: 'chief', l: '首席消防官' },
+];
 
 export default function FireStation() {
   const {
     fireStation,
     updateBuildingStyle,
     equipItem,
-    approveMemberPromotion,
+    createRecruitApproval,
+    createPromoteApproval,
+    approveApproval,
+    rejectApproval,
   } = useGameStore();
-  const [activeTab, setActiveTab] = useState<'building' | 'engines' | 'equipment' | 'members'>('building');
+  const [activeTab, setActiveTab] = useState<'building' | 'engines' | 'equipment' | 'members' | 'approvals'>('building');
   const [selectedEq, setSelectedEq] = useState<string | null>(null);
+  const [showRecruitModal, setShowRecruitModal] = useState(false);
+  const [recruitForm, setRecruitForm] = useState({
+    name: '',
+    avatar: '🔥',
+    skillLevel: 30,
+    targetRole: 'firefighter' as MemberRole,
+  });
 
   const info = getBuildingStyleInfo(fireStation.buildingStyle);
   const avgSkill = Math.round(fireStation.members.reduce((s, m) => s + m.skillLevel, 0) / fireStation.members.length * 1.2);
   const coinPct = Math.min(100, fireStation.coins / 2000);
+
+  const pendingApprovals = useMemo(
+    () => fireStation.approvalRecords.filter((a) => a.status === 'pending'),
+    [fireStation.approvalRecords]
+  );
+  const historyApprovals = useMemo(
+    () => fireStation.approvalRecords.filter((a) => a.status !== 'pending').slice(0, 10),
+    [fireStation.approvalRecords]
+  );
 
   const radarOption = {
     tooltip: { backgroundColor: '#111827', borderColor: '#E8441C', textStyle: { color: '#fff' } },
@@ -75,6 +106,13 @@ export default function FireStation() {
     }],
   };
 
+  const handleRecruitSubmit = () => {
+    if (!recruitForm.name.trim()) return;
+    createRecruitApproval(recruitForm);
+    setShowRecruitModal(false);
+    setRecruitForm({ name: '', avatar: '🔥', skillLevel: 30, targetRole: 'firefighter' });
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
@@ -102,25 +140,33 @@ export default function FireStation() {
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
         <div className="lg:col-span-1">
-          <div className="flex gap-1 p-1 rounded-xl bg-abyss-800/60 border border-gray-700/40">
+          <div className="flex flex-col gap-1 p-1 rounded-xl bg-abyss-800/60 border border-gray-700/40">
             {[
               { k: 'building', l: '建筑', i: Building2 },
               { k: 'engines', l: '消防车', i: Truck },
               { k: 'equipment', l: '装备', i: Wrench },
               { k: 'members', l: '成员', i: Users },
+              { k: 'approvals', l: '审批', i: ShieldCheck, badge: pendingApprovals.length },
             ].map((t) => (
               <button
                 key={t.k}
                 onClick={() => setActiveTab(t.k as typeof activeTab)}
                 className={cn(
-                  'flex-1 flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-sm transition-all',
+                  'flex items-center justify-between gap-1.5 py-2.5 px-3 rounded-lg text-sm transition-all relative',
                   activeTab === t.k
-                    ? 'bg-flame-gradient text-white shadow-flame'
+                    ? 'bg-flame-gradient text-white shadow-flame font-bold'
                     : 'text-gray-400 hover:text-white hover:bg-abyss-700/50'
                 )}
               >
-                <t.i className="w-4 h-4" />
-                <span className="hidden sm:inline">{t.l}</span>
+                <div className="flex items-center gap-1.5">
+                  <t.i className="w-4 h-4" />
+                  <span>{t.l}</span>
+                </div>
+                {t.badge && t.badge > 0 && (
+                  <span className="w-5 h-5 rounded-full bg-flame-500 text-white text-[10px] flex items-center justify-center font-bold animate-pulse">
+                    {t.badge}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -139,9 +185,8 @@ export default function FireStation() {
                       className={cn(
                         'group relative overflow-hidden rounded-2xl p-4 text-left border-2 transition-all duration-300',
                         selected
-                          ? 'border-transparent scale-[1.02] shadow-gold'
-                          : 'border-gray-700/60 bg-abyss-800/50 hover:border-ember-400/40 hover:bg-abyss-700/50',
-                        selected && 'pointer-events-none'
+                          ? 'border-transparent scale-[1.02] shadow-gold pointer-events-none'
+                          : 'border-gray-700/60 bg-abyss-800/50 hover:border-ember-400/40 hover:bg-abyss-700/50'
                       )}
                     >
                       {selected && (
@@ -264,22 +309,153 @@ export default function FireStation() {
               title="消防人员"
               subtitle={`${fireStation.members.length} 名成员`}
               icon={<Users className="w-5 h-5" />}
+              headerRight={
+                <button
+                  onClick={() => setShowRecruitModal(true)}
+                  className="magic-btn-gold text-xs py-1.5 px-3"
+                >
+                  <Plus className="w-3.5 h-3.5" /> 招募新成员
+                </button>
+              }
             >
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                {fireStation.members.map((m) => (
-                  <MemberCard
-                    key={m.id}
-                    member={m}
-                    showPromote
-                    canPromote={m.role === 'firefighter' && m.skillLevel >= 50}
-                    onPromote={() => approveMemberPromotion(m.id)}
-                  />
-                ))}
+              <div className="space-y-3">
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div className="p-2 rounded-lg bg-abyss-700/50 border border-gray-700/50 text-center">
+                    <div className="text-ember-300 font-bold">{fireStation.members.filter(m => m.status === 'idle').length}</div>
+                    <div className="text-gray-400">待命</div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-flame-500/15 border border-flame-400/40 text-center">
+                    <div className="text-flame-300 font-bold">{fireStation.members.filter(m => m.status === 'on_mission').length}</div>
+                    <div className="text-gray-400">任务中</div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-frost-500/15 border border-frost-400/40 text-center">
+                    <div className="text-frost-300 font-bold">{fireStation.members.filter(m => m.status === 'resting').length}</div>
+                    <div className="text-gray-400">休整中</div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {fireStation.members.map((m) => (
+                    <div key={m.id} className="relative">
+                      <MemberCard
+                        member={m}
+                        showPromote
+                        canPromote={m.role === 'firefighter' && m.skillLevel >= 50 && m.status === 'idle'}
+                        onPromote={() => createPromoteApproval(m.id)}
+                      />
+                      {m.status === 'resting' && m.restTimer > 0 && (
+                        <div className="absolute top-2 right-2 z-10 flex items-center gap-1 px-2 py-1 rounded-full bg-frost-500/20 border border-frost-400/40 text-[10px] text-frost-300">
+                          <Clock className="w-3 h-3" /> {formatTime(m.restTimer)}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
-              <button className="magic-btn-gold w-full mt-4">
-                + 招募新成员
-              </button>
             </MagicCard>
+          )}
+
+          {activeTab === 'approvals' && (
+            <div className="space-y-4">
+              <MagicCard
+                title="待处理审批"
+                subtitle={`${pendingApprovals.length} 项等待您的决定`}
+                icon={<ShieldCheck className="w-5 h-5" />}
+                glow="flame"
+              >
+                {pendingApprovals.length === 0 ? (
+                  <div className="text-center py-8 text-gray-500">
+                    <Check className="w-12 h-12 mx-auto mb-2 text-ember-300 opacity-50" />
+                    <p>暂无待处理审批</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {pendingApprovals.map((a) => (
+                      <div
+                        key={a.id}
+                        className="p-4 rounded-xl bg-gradient-to-r from-abyss-700/60 to-abyss-800/40 border border-gray-700/40 hover:border-ember-400/40 transition"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-ember-500/30 to-flame-500/30 border border-ember-400/40 flex items-center justify-center text-2xl flex-shrink-0">
+                            {a.applicantAvatar}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-white">{a.applicantName}</span>
+                              <span className={cn('tag text-[10px]', a.type === 'recruit' ? 'tag-frost' : 'tag-epic')}>
+                                {a.type === 'recruit' ? '招募申请' : '晋升申请'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-gray-400 mt-1">{a.description}</p>
+                            {a.targetRole && (
+                              <div className="flex items-center gap-2 mt-2 text-xs">
+                                <span className="text-gray-400">申请职位:</span>
+                                <span className="text-ember-300 font-bold">
+                                  {a.targetRole === 'firefighter' ? '消防员' : a.targetRole === 'lieutenant' ? '副官' : '首席消防官'}
+                                </span>
+                                {a.targetSkill && (
+                                  <>
+                                    <span className="text-gray-500">·</span>
+                                    <span className="text-gray-400">技能等级:</span>
+                                    <span className="text-frost-300 font-bold">{a.targetSkill}</span>
+                                  </>
+                                )}
+                              </div>
+                            )}
+                            <div className="flex items-center gap-1 mt-1 text-[10px] text-gray-500">
+                              <Clock className="w-3 h-3" />
+                              申请于 {new Date(a.createdAt).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                            </div>
+                          </div>
+                          <div className="flex gap-2 flex-shrink-0">
+                            <button
+                              onClick={() => rejectApproval(a.id)}
+                              className="magic-btn-ghost !px-3 !py-1.5 text-xs"
+                            >
+                              <X className="w-3.5 h-3.5" /> 拒绝
+                            </button>
+                            <button
+                              onClick={() => approveApproval(a.id)}
+                              className="magic-btn-gold !px-3 !py-1.5 text-xs"
+                            >
+                              <Check className="w-3.5 h-3.5" /> 批准
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </MagicCard>
+
+              {historyApprovals.length > 0 && (
+                <MagicCard title="审批历史" subtitle="最近10条处理记录" icon={<Clock className="w-5 h-5" />}>
+                  <div className="space-y-2">
+                    {historyApprovals.map((a) => (
+                      <div
+                        key={a.id}
+                        className="flex items-center gap-3 p-2.5 rounded-lg bg-abyss-700/30 border border-gray-700/30"
+                      >
+                        <div className="text-xl flex-shrink-0">{a.applicantAvatar}</div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="font-bold text-white">{a.applicantName}</span>
+                            <span className={cn('tag text-[9px]', a.type === 'recruit' ? 'tag-frost' : 'tag-epic')}>
+                              {a.type === 'recruit' ? '招募' : '晋升'}
+                            </span>
+                            <span className={cn('tag text-[9px]', a.status === 'approved' ? 'tag-rare' : 'tag-common')}>
+                              {a.status === 'approved' ? '已批准' : '已拒绝'}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-gray-500 mt-0.5">
+                            {a.reviewerName} · {new Date(a.reviewedAt!).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </MagicCard>
+              )}
+            </div>
           )}
         </div>
 
@@ -329,6 +505,111 @@ export default function FireStation() {
           </MagicCard>
         </div>
       </div>
+
+      {showRecruitModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md bg-gradient-to-br from-abyss-800 to-abyss-900 border border-ember-400/30 rounded-2xl shadow-2xl overflow-hidden">
+            <div className="p-5 border-b border-gray-700/50">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xl font-display font-black magic-title">招募新成员</h3>
+                <button
+                  onClick={() => setShowRecruitModal(false)}
+                  className="w-8 h-8 rounded-lg hover:bg-abyss-700/50 flex items-center justify-center text-gray-400 hover:text-white transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+            <div className="p-5 space-y-4">
+              <div>
+                <label className="text-sm text-gray-300 block mb-1.5">姓名</label>
+                <input
+                  type="text"
+                  value={recruitForm.name}
+                  onChange={(e) => setRecruitForm({ ...recruitForm, name: e.target.value })}
+                  placeholder="输入新成员姓名..."
+                  className="w-full px-4 py-2.5 rounded-xl bg-abyss-700/60 border border-gray-700/50 text-white placeholder:text-gray-500 focus:outline-none focus:border-ember-400/50 transition"
+                />
+              </div>
+              <div>
+                <label className="text-sm text-gray-300 block mb-1.5">选择头像</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {AVATARS.map((av) => (
+                    <button
+                      key={av}
+                      onClick={() => setRecruitForm({ ...recruitForm, avatar: av })}
+                      className={cn(
+                        'w-10 h-10 rounded-lg border-2 transition flex items-center justify-center text-xl',
+                        recruitForm.avatar === av
+                          ? 'border-ember-400 bg-ember-500/20 shadow-gold scale-110'
+                          : 'border-gray-700/50 bg-abyss-700/40 hover:border-ember-400/40'
+                      )}
+                    >
+                      {av}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="text-sm text-gray-300 block mb-1.5">
+                  初始技能等级: <span className="text-ember-300 font-bold">{recruitForm.skillLevel}</span>
+                </label>
+                <input
+                  type="range"
+                  min="20"
+                  max="70"
+                  value={recruitForm.skillLevel}
+                  onChange={(e) => setRecruitForm({ ...recruitForm, skillLevel: parseInt(e.target.value) })}
+                  className="w-full"
+                />
+                <ProgressBar value={recruitForm.skillLevel} max={70} variant="gold" height="4px" />
+              </div>
+              <div>
+                <label className="text-sm text-gray-300 block mb-1.5">申请职位</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {ROLES.map((r) => (
+                    <button
+                      key={r.k}
+                      onClick={() => setRecruitForm({ ...recruitForm, targetRole: r.k })}
+                      className={cn(
+                        'py-2 px-3 rounded-lg border text-xs transition',
+                        recruitForm.targetRole === r.k
+                          ? 'border-ember-400 bg-ember-500/20 text-ember-300 font-bold shadow-gold'
+                          : 'border-gray-700/50 bg-abyss-700/40 text-gray-400 hover:border-ember-400/40'
+                      )}
+                    >
+                      {r.l}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {recruitForm.skillLevel < 50 && recruitForm.targetRole !== 'firefighter' && (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-flame-500/15 border border-flame-400/30">
+                  <AlertTriangle className="w-4 h-4 text-flame-400 flex-shrink-0 mt-0.5" />
+                  <p className="text-xs text-gray-300">
+                    副官及以上职位需要技能等级50+，该申请可能会被首席消防官拒绝
+                  </p>
+                </div>
+              )}
+            </div>
+            <div className="p-5 border-t border-gray-700/50 flex gap-3">
+              <button
+                onClick={() => setShowRecruitModal(false)}
+                className="magic-btn-ghost flex-1"
+              >
+                取消
+              </button>
+              <button
+                onClick={handleRecruitSubmit}
+                disabled={!recruitForm.name.trim()}
+                className="magic-btn-gold flex-1"
+              >
+                提交申请
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

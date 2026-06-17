@@ -12,7 +12,14 @@ import type {
   BuildingStyle,
   Strategy,
   Equipment,
+  MemberRole,
+  EquipmentType,
+  EquipmentRarity,
+  GuildApplication,
+  GuildApplicationType,
+  GuildRole,
 } from '../types';
+import type { ApprovalRecord, Member } from '../types';
 import {
   buildInitialFireStation,
   buildInitialFireEvents,
@@ -40,12 +47,16 @@ interface GameState {
   citySecurity: CitySecurity;
   selectedFireId: string | null;
   tick: number;
+  currentGuildRole: GuildRole;
+  currentStationRole: MemberRole;
 
+  setCurrentGuildRole: (role: GuildRole) => void;
+  setCurrentStationRole: (role: MemberRole) => void;
   setSelectedFire: (id: string | null) => void;
   updateBuildingStyle: (style: BuildingStyle) => void;
   dispatchTeam: (fireId: string, teamIds: string[], strategy: Strategy) => void;
   buyItem: (listingId: string) => void;
-  listItem: (item: Equipment, price: number) => void;
+  listItem: (item: Equipment, price: number) => MarketListing | null;
   contributeGuild: (type: 'coins' | 'materials', amount: number) => void;
   contributeMember: (memberId: string, type: 'coins' | 'materials', amount: number) => void;
   tickEngine: () => void;
@@ -53,6 +64,19 @@ interface GameState {
   simulateTradeDeal: () => void;
   approveMemberPromotion: (memberId: string) => void;
   equipItem: (equipmentId: string) => void;
+
+  createRecruitApproval: (data: { name: string; avatar: string; skillLevel: number; targetRole: MemberRole }) => void;
+  createPromoteApproval: (memberId: string) => void;
+  approveApproval: (approvalId: string) => void;
+  rejectApproval: (approvalId: string) => void;
+
+  createGuildBorrowApplication: (data: { equipmentId: string; equipmentName: string; purpose: string; expectedReturnHours: number }) => { ok: boolean; error?: string };
+  createGuildDepositApplication: (data: { equipmentIds: string[]; equipmentNames: string[] }) => { ok: boolean; error?: string };
+  createGuildUpgradeApplication: () => { ok: boolean; error?: string };
+  approveGuildApplication: (appId: string) => { ok: boolean; error?: string };
+  rejectGuildApplication: (appId: string) => void;
+
+  getPriceSuggestion: (itemType: EquipmentType, rarity: EquipmentRarity) => { avg: number; min: number; max: number; deals: TradeDeal[] };
 }
 
 const FIRE_TYPES: Array<{ type: FireEvent['type']; typeName: string; icon: string }> = [
@@ -75,6 +99,8 @@ const LOCATIONS = [
   { x: 38, y: 88, name: '矮人领地·北矿' },
 ];
 
+const AVATARS = ['🔥', '❄️', '⚡', '🌪️', '🛡️', '✨', '💎', '🪨', '🌟', '💠'];
+
 export const useGameStore = create<GameState>((set, get) => ({
   fireStation: buildInitialFireStation(),
   fireEvents: buildInitialFireEvents(),
@@ -86,6 +112,11 @@ export const useGameStore = create<GameState>((set, get) => ({
   citySecurity: buildInitialCitySecurity(),
   selectedFireId: null,
   tick: 0,
+  currentGuildRole: 'leader',
+  currentStationRole: 'chief',
+
+  setCurrentGuildRole: (role) => set({ currentGuildRole: role }),
+  setCurrentStationRole: (role) => set({ currentStationRole: role }),
 
   setSelectedFire: (id) => set({ selectedFireId: id }),
 
@@ -124,7 +155,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       });
       const station = { ...state.fireStation };
       station.members = station.members.map((m) =>
-        teamIds.includes(m.id) ? { ...m, status: 'on_mission' as const } : m
+        teamIds.includes(m.id) ? { ...m, status: 'on_mission' as const, restTimer: 0 } : m
       );
       return { fireEvents: events, fireStation: station, selectedFireId: null };
     });
@@ -143,6 +174,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         sellerId: listing.sellerId,
         sellerName: listing.sellerName,
         itemName: listing.item.name,
+        itemType: listing.item.type,
+        itemRarity: listing.item.rarity,
         price: listing.price,
         dealTime: Date.now(),
       };
@@ -155,7 +188,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       return {
         marketListings: state.marketListings.filter((l) => l.id !== listingId),
-        tradeDeals: [deal, ...state.tradeDeals].slice(0, 20),
+        tradeDeals: [deal, ...state.tradeDeals].slice(0, 50),
         fireStation: {
           ...state.fireStation,
           coins: state.fireStation.coins - listing.price,
@@ -166,8 +199,10 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   listItem: (item, price) => {
+    const suggestion = get().getPriceSuggestion(item.type, item.rarity);
+    let newListing: MarketListing | null = null;
     set((state) => {
-      const avg = Math.round(price * (0.9 + Math.random() * 0.2));
+      const avg = suggestion.avg > 0 ? suggestion.avg : Math.round(item.price * (0.9 + Math.random() * 0.2));
       const listing: MarketListing = {
         id: `list-${Date.now()}`,
         sellerId: state.fireStation.id,
@@ -175,17 +210,23 @@ export const useGameStore = create<GameState>((set, get) => ({
         item: { ...item, isEquipped: false },
         price,
         suggestedPriceRange: {
-          min: Math.round(avg * 0.8),
-          max: Math.round(avg * 1.2),
+          min: suggestion.min > 0 ? suggestion.min : Math.round(avg * 0.8),
+          max: suggestion.max > 0 ? suggestion.max : Math.round(avg * 1.2),
           avg,
         },
         listedAt: Date.now(),
         status: 'active',
-        priceHistory: Array.from({ length: 7 }, (_, i) => ({
-          day: ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][i],
-          value: Math.round(avg * (0.85 + Math.random() * 0.3)),
-        })),
+        priceHistory: suggestion.deals.length > 0
+          ? suggestion.deals.slice(0, 7).reverse().map((d, i) => ({
+              day: ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][6 - i],
+              value: d.price,
+            }))
+          : Array.from({ length: 7 }, (_, i) => ({
+              day: ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][i],
+              value: Math.round(avg * (0.85 + Math.random() * 0.3)),
+            })),
       };
+      newListing = listing;
       return {
         marketListings: [listing, ...state.marketListings],
         fireStation: {
@@ -194,6 +235,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         },
       };
     });
+    return newListing;
   },
 
   contributeGuild: (type, amount) => {
@@ -247,7 +289,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
         if (status === 'assigned') {
           const strat = f.strategy ? getStrategyEffectiveness(f.strategy, f.type) : { multiplier: 1 };
-          const baseProgress = 1.5 * strat.multiplier * (state.fireStation.efficiency / 70);
+          const guildBonus = 1 + state.guild.buffs.effectBonus / 100;
+          const baseProgress = 1.5 * strat.multiplier * (state.fireStation.efficiency / 70) * guildBonus;
           progress = Math.min(100, progress + baseProgress + Math.random() * 0.8);
           if (progress >= 100) {
             status = 'resolved';
@@ -303,12 +346,33 @@ export const useGameStore = create<GameState>((set, get) => ({
       const teamMemberIds = new Set(
         events.flatMap((e) => (e.status === 'assigned' ? e.assignedTeams ?? [] : []))
       );
+      const justFinishedMemberIds = new Set(
+        events.filter((e, i) =>
+          (e.status === 'resolved' || e.status === 'failed') &&
+          state.fireEvents[i].status === 'assigned'
+        ).flatMap((e) => e.assignedTeams ?? [])
+      );
+
       const members = state.fireStation.members.map((m) => {
         const assigned = teamMemberIds.has(m.id);
-        const wasAssigned = state.fireStation.members.find((mm) => mm.id === m.id)?.status === 'on_mission';
-        if (assigned) return { ...m, status: 'on_mission' as const };
-        if (wasAssigned && !assigned) return { ...m, status: 'resting' as const };
-        return m;
+        const justFinished = justFinishedMemberIds.has(m.id);
+        let newStatus = m.status;
+        let newTimer = m.restTimer;
+
+        if (assigned) {
+          newStatus = 'on_mission';
+          newTimer = 0;
+        } else if (justFinished) {
+          newStatus = 'resting';
+          newTimer = 60;
+        } else if (m.status === 'resting' && m.restTimer > 0) {
+          newTimer = Math.max(0, m.restTimer - 2);
+          if (newTimer <= 0) {
+            newStatus = 'idle';
+          }
+        }
+
+        return { ...m, status: newStatus, restTimer: newTimer };
       });
 
       return {
@@ -388,10 +452,12 @@ export const useGameStore = create<GameState>((set, get) => ({
         sellerId: listing.sellerId,
         sellerName: listing.sellerName,
         itemName: listing.item.name,
+        itemType: listing.item.type,
+        itemRarity: listing.item.rarity,
         price: Math.round(listing.price * (0.95 + Math.random() * 0.1)),
         dealTime: Date.now(),
       };
-      return { tradeDeals: [deal, ...state.tradeDeals].slice(0, 30) };
+      return { tradeDeals: [deal, ...state.tradeDeals].slice(0, 50) };
     });
   },
 
@@ -425,5 +491,367 @@ export const useGameStore = create<GameState>((set, get) => ({
       );
       return { fireStation: station };
     });
+  },
+
+  createRecruitApproval: (data) => {
+    set((state) => {
+      const approval: ApprovalRecord = {
+        id: `appr-${Date.now()}`,
+        type: 'recruit',
+        status: 'pending',
+        applicantId: `recruit-${Date.now()}`,
+        applicantName: data.name,
+        applicantAvatar: data.avatar,
+        targetRole: data.targetRole,
+        targetSkill: data.skillLevel,
+        createdAt: Date.now(),
+        description: `申请加入${data.targetRole === 'firefighter' ? '消防员' : data.targetRole === 'lieutenant' ? '副官' : '首席消防官'}`,
+      };
+      return {
+        fireStation: {
+          ...state.fireStation,
+          approvalRecords: [approval, ...state.fireStation.approvalRecords],
+        },
+      };
+    });
+  },
+
+  createPromoteApproval: (memberId) => {
+    set((state) => {
+      const member = state.fireStation.members.find((m) => m.id === memberId);
+      if (!member) return state;
+      const targetRole: MemberRole = member.role === 'firefighter' ? 'lieutenant' : 'chief';
+      const approval: ApprovalRecord = {
+        id: `appr-${Date.now()}`,
+        type: 'promote',
+        status: 'pending',
+        applicantId: member.id,
+        applicantName: member.name,
+        applicantAvatar: member.avatar,
+        previousRole: member.role,
+        targetRole,
+        targetSkill: member.skillLevel + 5,
+        createdAt: Date.now(),
+        description: `申请晋升为${targetRole === 'lieutenant' ? '副官' : '首席消防官'}（${member.role === 'firefighter' ? '消防员' : member.role === 'lieutenant' ? '副官' : '首席消防官'} → ${targetRole === 'lieutenant' ? '副官' : '首席消防官'}）`,
+      };
+      return {
+        fireStation: {
+          ...state.fireStation,
+          approvalRecords: [approval, ...state.fireStation.approvalRecords],
+        },
+      };
+    });
+  },
+
+  approveApproval: (approvalId) => {
+    set((state) => {
+      const approval = state.fireStation.approvalRecords.find((a) => a.id === approvalId);
+      if (!approval || approval.status !== 'pending') return state;
+
+      let newMembers = [...state.fireStation.members];
+      let finalApproval = { ...approval };
+
+      if (approval.type === 'recruit' && approval.targetRole && approval.targetSkill) {
+        const newMember: Member = {
+          id: `m-${Date.now()}`,
+          name: approval.applicantName,
+          role: approval.targetRole,
+          skillLevel: approval.targetSkill,
+          status: 'idle',
+          restTimer: 0,
+          joinedAt: Date.now(),
+          avatar: approval.applicantAvatar,
+        };
+        newMembers = [...newMembers, newMember];
+      } else if (approval.type === 'promote') {
+        newMembers = newMembers.map((m) => {
+          if (m.id !== approval.applicantId) return m;
+          const prevRole = m.role;
+          const newRole: MemberRole = m.role === 'firefighter' ? 'lieutenant' : 'chief';
+          finalApproval = {
+            ...finalApproval,
+            previousRole: prevRole,
+            targetRole: newRole,
+            description: `晋升成功：${prevRole === 'firefighter' ? '消防员' : prevRole === 'lieutenant' ? '副官' : '首席消防官'} → ${newRole === 'lieutenant' ? '副官' : '首席消防官'}，技能+8`,
+          };
+          return { ...m, role: newRole, skillLevel: m.skillLevel + 8 };
+        });
+      }
+
+      const reviewerRole = state.currentStationRole;
+      const newApprovalRecords = state.fireStation.approvalRecords.map((a) =>
+        a.id === approvalId
+          ? {
+              ...finalApproval,
+              status: 'approved' as const,
+              reviewedAt: Date.now(),
+              reviewerName: state.fireStation.name,
+              reviewerRole,
+            }
+          : a
+      );
+
+      const station = { ...state.fireStation, members: newMembers, approvalRecords: newApprovalRecords };
+      station.efficiency = calculateEfficiency(
+        station.buildingBonus.efficiency,
+        station.fireEngines,
+        station.equipment,
+        station.members
+      );
+      station.rescueRange = calculateRescueRange(station.buildingBonus.range, station.fireEngines);
+
+      return { fireStation: station };
+    });
+  },
+
+  rejectApproval: (approvalId) => {
+    set((state) => ({
+      fireStation: {
+        ...state.fireStation,
+        approvalRecords: state.fireStation.approvalRecords.map((a) =>
+          a.id === approvalId
+            ? {
+                ...a,
+                status: 'rejected' as const,
+                reviewedAt: Date.now(),
+                reviewerName: state.fireStation.name,
+                reviewerRole: state.currentStationRole,
+              }
+            : a
+        ),
+      },
+    }));
+  },
+
+  createGuildBorrowApplication: (data) => {
+    const state = get();
+    const equip = state.guild.vaultEquipment.find((e) => e.id === data.equipmentId);
+    if (!equip) return { ok: false, error: '装备不存在' };
+
+    const app: GuildApplication = {
+      id: `gapp-${Date.now()}`,
+      type: 'guild_borrow',
+      status: 'pending',
+      applicantId: state.fireStation.id,
+      applicantName: state.fireStation.name,
+      applicantAvatar: '🔥',
+      equipmentId: data.equipmentId,
+      equipmentName: data.equipmentName,
+      purpose: data.purpose,
+      expectedReturnAt: Date.now() + data.expectedReturnHours * 3600000,
+      requiresRole: 'logistics',
+      createdAt: Date.now(),
+      description: `申请借出【${data.equipmentName}】，用途：${data.purpose}，预计${data.expectedReturnHours}小时后归还`,
+    };
+
+    set({
+      guild: {
+        ...state.guild,
+        guildApplications: [app, ...state.guild.guildApplications],
+      },
+    });
+    return { ok: true };
+  },
+
+  createGuildDepositApplication: (data) => {
+    const state = get();
+    const available = state.fireStation.equipment.filter((e) => !e.isEquipped);
+    const selected = available.filter((e) => data.equipmentIds.includes(e.id));
+    if (selected.length === 0) return { ok: false, error: '未选择有效的装备' };
+
+    const app: GuildApplication = {
+      id: `gapp-${Date.now()}`,
+      type: 'guild_deposit',
+      status: 'pending',
+      applicantId: state.fireStation.id,
+      applicantName: state.fireStation.name,
+      applicantAvatar: '🔥',
+      equipmentIds: data.equipmentIds,
+      equipmentNames: data.equipmentNames,
+      requiresRole: 'vice_leader',
+      createdAt: Date.now(),
+      description: `申请存入装备共${data.equipmentIds.length}件：${data.equipmentNames.join('、')}`,
+    };
+
+    set({
+      guild: {
+        ...state.guild,
+        guildApplications: [app, ...state.guild.guildApplications],
+      },
+    });
+    return { ok: true };
+  },
+
+  createGuildUpgradeApplication: () => {
+    const state = get();
+    const progress = state.guild.upgradeProgress;
+    if (progress.coins < progress.target.coins || progress.materials < progress.target.materials) {
+      return {
+        ok: false,
+        error: `资源不足，需${progress.target.coins.toLocaleString()}金币+${progress.target.materials.toLocaleString()}材料`,
+      };
+    }
+
+    const app: GuildApplication = {
+      id: `gapp-${Date.now()}`,
+      type: 'guild_upgrade',
+      status: 'pending',
+      applicantId: state.fireStation.id,
+      applicantName: state.fireStation.name,
+      applicantAvatar: '🔥',
+      targetLevel: state.guild.jointCenterLevel + 1,
+      requiresRole: 'leader',
+      createdAt: Date.now(),
+      description: `申请升级联合消防中心至 Lv.${state.guild.jointCenterLevel + 1}（将消耗${progress.target.coins.toLocaleString()}金币+${progress.target.materials.toLocaleString()}材料，速度+5%、效果+5%）`,
+    };
+
+    set({
+      guild: {
+        ...state.guild,
+        guildApplications: [app, ...state.guild.guildApplications],
+      },
+    });
+    return { ok: true };
+  },
+
+  approveGuildApplication: (appId) => {
+    const state = get();
+    const app = state.guild.guildApplications.find((a) => a.id === appId);
+    if (!app || app.status !== 'pending') return { ok: false, error: '申请不存在或已处理' };
+
+    let newVaultEquipment = [...state.guild.vaultEquipment];
+    let newUpgradeProgress = { ...state.guild.upgradeProgress };
+    let newBuffs = { ...state.guild.buffs };
+    let newJointCenterLevel = state.guild.jointCenterLevel;
+    let newEquipmentVaultLevel = state.guild.equipmentVaultLevel;
+    let newLevel = state.guild.level;
+    let newStationEquipment = [...state.fireStation.equipment];
+    let upgradeDelta: GuildApplication['upgradeDelta'] | undefined;
+
+    if (app.type === 'guild_borrow' && app.equipmentId) {
+      const equip = newVaultEquipment.find((e) => e.id === app.equipmentId);
+      if (!equip) return { ok: false, error: '公会库中已无此装备' };
+      newVaultEquipment = newVaultEquipment.filter((e) => e.id !== app.equipmentId);
+      newStationEquipment = [...newStationEquipment, { ...equip, id: `eq-borrow-${Date.now()}`, isEquipped: false }];
+    } else if (app.type === 'guild_deposit' && app.equipmentIds) {
+      const selectedEquips = newStationEquipment.filter((e) => app.equipmentIds!.includes(e.id));
+      if (selectedEquips.length === 0) return { ok: false, error: '所选装备不存在' };
+      selectedEquips.forEach((equip, i) => {
+        newVaultEquipment = [...newVaultEquipment, { ...equip, id: `vault-${Date.now()}-${i}` }];
+      });
+      newStationEquipment = newStationEquipment.filter((e) => !app.equipmentIds!.includes(e.id));
+    } else if (app.type === 'guild_upgrade') {
+      if (
+        newUpgradeProgress.coins < newUpgradeProgress.target.coins ||
+        newUpgradeProgress.materials < newUpgradeProgress.target.materials
+      ) {
+        return { ok: false, error: '资源不足，无法批准升级' };
+      }
+      const spent = { coins: newUpgradeProgress.target.coins, materials: newUpgradeProgress.target.materials };
+      const oldLevel = newJointCenterLevel;
+      newJointCenterLevel += 1;
+      newBuffs.speedBonus += 5;
+      newBuffs.effectBonus += 5;
+      newUpgradeProgress = {
+        ...newUpgradeProgress,
+        coins: 0,
+        materials: 0,
+        target: {
+          coins: Math.round(newUpgradeProgress.target.coins * 1.5),
+          materials: Math.round(newUpgradeProgress.target.materials * 1.5),
+        },
+      };
+      newLevel += 1;
+      upgradeDelta = {
+        speedBonus: 5,
+        effectBonus: 5,
+        levelFrom: oldLevel,
+        levelTo: newJointCenterLevel,
+        resourcesSpent: spent,
+      };
+    }
+
+    const reviewerRole = state.currentGuildRole;
+    const newApplications = state.guild.guildApplications.map((a) =>
+      a.id === appId
+        ? {
+            ...a,
+            status: 'approved' as const,
+            reviewedAt: Date.now(),
+            reviewerName: state.fireStation.name,
+            reviewerRole,
+            upgradeDelta,
+            description:
+              app.type === 'guild_upgrade' && upgradeDelta
+                ? `联合消防中心升级完成：Lv.${upgradeDelta.levelFrom} → Lv.${upgradeDelta.levelTo}，速度+${upgradeDelta.speedBonus}%、效果+${upgradeDelta.effectBonus}%，消耗${upgradeDelta.resourcesSpent!.coins.toLocaleString()}金币+${upgradeDelta.resourcesSpent!.materials.toLocaleString()}材料`
+                : a.description,
+          }
+        : a
+    );
+
+    set({
+      guild: {
+        ...state.guild,
+        vaultEquipment: newVaultEquipment,
+        upgradeProgress: newUpgradeProgress,
+        buffs: newBuffs,
+        jointCenterLevel: newJointCenterLevel,
+        equipmentVaultLevel: newEquipmentVaultLevel,
+        level: newLevel,
+        guildApplications: newApplications,
+      },
+      fireStation: {
+        ...state.fireStation,
+        equipment: newStationEquipment,
+      },
+    });
+    return { ok: true };
+  },
+
+  rejectGuildApplication: (appId) => {
+    set((state) => ({
+      guild: {
+        ...state.guild,
+        guildApplications: state.guild.guildApplications.map((a) =>
+          a.id === appId
+            ? {
+                ...a,
+                status: 'rejected' as const,
+                reviewedAt: Date.now(),
+                reviewerName: state.fireStation.name,
+                reviewerRole: state.currentGuildRole,
+              }
+            : a
+        ),
+      },
+    }));
+  },
+
+  getPriceSuggestion: (itemType, rarity) => {
+    const SEVEN_DAYS = 7 * 86400000;
+    const now = Date.now();
+    const relevantDeals = get().tradeDeals.filter(
+      (d) => now - d.dealTime <= SEVEN_DAYS && d.itemType === itemType && d.itemRarity === rarity
+    );
+
+    if (relevantDeals.length === 0) {
+      const basePrices: Record<EquipmentRarity, number> = {
+        common: 50,
+        rare: 150,
+        epic: 500,
+        legendary: 2000,
+      };
+      const base = basePrices[rarity];
+      return { avg: base, min: Math.round(base * 0.8), max: Math.round(base * 1.2), deals: [] };
+    }
+
+    const baseAvg = relevantDeals.reduce((sum, d) => sum + d.price, 0) / relevantDeals.length;
+
+    return {
+      avg: Math.round(baseAvg),
+      min: Math.round(baseAvg * 0.8),
+      max: Math.round(baseAvg * 1.2),
+      deals: relevantDeals.slice(0, 7),
+    };
   },
 }));

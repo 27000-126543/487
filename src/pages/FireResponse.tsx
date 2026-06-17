@@ -95,6 +95,7 @@ export default function FireResponse() {
     : [];
 
   const idleMembers = fireStation.members.filter((m) => m.status === 'idle');
+  const restingMembers = fireStation.members.filter((m) => m.status === 'resting');
   const canDispatch = selectedFire?.status === 'active' && selectedMembers.length > 0;
 
   const handleDispatch = () => {
@@ -469,6 +470,31 @@ export default function FireResponse() {
                       </button>
                     }
                   >
+                    {restingMembers.length > 0 && (
+                      <div className="mb-4 p-3 rounded-xl bg-frost-500/10 border border-frost-400/30">
+                        <div className="text-xs text-frost-300 font-bold mb-2 flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5" />
+                          休整中队员 ({restingMembers.length}人)
+                          <span className="text-gray-500 font-normal ml-2">任务完成后自动进入休整，倒计时结束恢复待命</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {restingMembers.map((m) => (
+                            <div
+                              key={m.id}
+                              className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-abyss-700/60 border border-frost-400/30"
+                            >
+                              <span className="text-lg">{m.avatar}</span>
+                              <span className="text-xs font-medium text-white">{m.name}</span>
+                              <span className="text-[10px] text-frost-300 font-mono flex items-center gap-1">
+                                <Clock className="w-3 h-3" />
+                                {formatTime(m.restTimer)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     {idleMembers.length === 0 ? (
                       <div className="text-center py-8 text-gray-500 text-sm">
                         所有人员均在任务中，请等待任务完成后再派遣
